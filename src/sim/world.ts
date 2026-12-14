@@ -66,6 +66,26 @@ export interface PlacementCheck {
   reason: string;
 }
 
+/**
+ * First id given to a node born during play (sapling, wildlife). Generated
+ * nodes count up from 1, so the two ranges never meet.
+ */
+export const NATURAL_ID_BASE = 1_000_000;
+
+/**
+ * Every id counter a save has to carry. Rebuilding them from the largest id
+ * still in use is not enough: an id whose owner is gone (a demolished
+ * building, a felled sapling) would be handed out a second time.
+ */
+export interface IdCounters {
+  building: number;
+  villager: number;
+  job: number;
+  event: number;
+  natural: number;
+  contract: number;
+}
+
 export class World {
   readonly rng: Rng;
   readonly map: TileMap;
@@ -211,6 +231,8 @@ export class World {
   private nextVillagerId = 1;
   private nextJobId = 1;
   private nextEventId = 1;
+  private nextNaturalId = NATURAL_ID_BASE;
+  private nextContractId = 1;
   private nextNotificationId = 1;
 
   constructor(genOpts: Partial<WorldGenOptions> = {}) {
@@ -251,6 +273,34 @@ export class World {
   }
   allocEventId(): number {
     return this.nextEventId++;
+  }
+  allocNaturalId(): number {
+    return this.nextNaturalId++;
+  }
+  allocContractId(): number {
+    return this.nextContractId++;
+  }
+
+  /** The next id each counter will hand out, for the save. */
+  idCounters(): IdCounters {
+    return {
+      building: this.nextBuildingId,
+      villager: this.nextVillagerId,
+      job: this.nextJobId,
+      event: this.nextEventId,
+      natural: this.nextNaturalId,
+      contract: this.nextContractId,
+    };
+  }
+
+  /** Puts the counters back where a save left them. */
+  restoreIdCounters(ids: IdCounters): void {
+    this.nextBuildingId = ids.building;
+    this.nextVillagerId = ids.villager;
+    this.nextJobId = ids.job;
+    this.nextEventId = ids.event;
+    this.nextNaturalId = ids.natural;
+    this.nextContractId = ids.contract;
   }
 
   /** Credits the treasury and books the coins against a source. */

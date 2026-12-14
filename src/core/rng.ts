@@ -63,14 +63,14 @@ export class Rng {
     return mean + u * stdDev;
   }
 
+  /** The whole state: saved with the village so the dice pick up where they left off. */
   serialize(): number {
     return this.state;
   }
 
-  static deserialize(state: number): Rng {
-    const r = new Rng(1);
-    r.state = state >>> 0;
-    return r;
+  /** Puts back a state taken by `serialize`. */
+  restore(state: number): void {
+    this.state = state >>> 0;
   }
 }
 

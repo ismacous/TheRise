@@ -1,6 +1,8 @@
-import { Game } from './game';
-import { createNewGame } from './sim/simulation';
-import { deserialize, readSave } from './sim/save';
+import { Game, resolveUnreadableSave } from './game';
+import { createNewGame, type Simulation } from './sim/simulation';
+import { deserialize } from './sim/save';
+import { SaveSlot } from './platform/saveSlot';
+import { getStore } from './platform/storage';
 import { askText, closeDialogs } from './ui/dialog';
 import type { WorldGenOptions } from './sim/worldgen';
 
@@ -38,18 +40,24 @@ async function boot(): Promise<void> {
   setBoot(0.1, 'Recherche d’une sauvegarde…');
   await nextFrame();
 
-  let sim = null;
+  let sim: Simulation | null = null;
   let gen: Partial<WorldGenOptions> = { ...DEFAULT_GEN, seed: `vallee-${Date.now()}` };
-  try {
-    const saved = await readSave();
-    if (saved) {
-      setBoot(0.3, 'Réveil de votre village…');
-      await nextFrame();
-      sim = deserialize(saved);
-      gen = saved.gen;
+  const slot = new SaveSlot(await getStore());
+  const outcome = await slot.load((data) => deserialize(data));
+  if (outcome.kind === 'ok') {
+    setBoot(0.3, 'Réveil de votre village…');
+    await nextFrame();
+    sim = outcome.value;
+    gen = outcome.data.gen;
+  } else if (outcome.kind === 'unreadable') {
+    // The game does not start, so nothing can autosave over the file, until
+    // the player has said what to do with it.
+    setBoot(0.3, 'Sauvegarde illisible');
+    const backup = await resolveUnreadableSave(slot, outcome, false);
+    if (backup) {
+      sim = backup.value;
+      gen = backup.data.gen;
     }
-  } catch (err) {
-    console.warn('Sauvegarde ignorée', err);
   }
 
   let founding = false;
@@ -63,7 +71,7 @@ async function boot(): Promise<void> {
   setBoot(0.7, 'Plantation des forêts…');
   await nextFrame();
 
-  const game = new Game(canvas, uiRoot, sim, gen);
+  const game = new Game(canvas, uiRoot, sim, gen, slot);
 
   setBoot(0.95, 'Les premiers habitants arrivent…');
   await nextFrame();

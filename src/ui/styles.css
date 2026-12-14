@@ -2275,6 +2275,17 @@ body {
   color: var(--ink-dim);
 }
 
+.dialog-text {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.45;
+  color: var(--ink);
+}
+
+.btn-row.stacked {
+  flex-direction: column;
+}
+
 .dialog-label + .dialog-input {
   margin-bottom: 4px;
 }

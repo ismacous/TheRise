@@ -20,6 +20,7 @@ import { updateBuildingMeters } from './output';
 import { updateResearch } from './research';
 import { NUTRITION_PER_DAY, countFoodVariety, createVillager, rescueIfTrapped } from './villagers';
 import { DAYS_PER_SEASON, DAY_SECONDS, World } from './world';
+import { NodeBaseline } from './nodeBaseline';
 import { SEASONS, type Season } from './types';
 import type { WorldGenOptions } from './worldgen';
 
@@ -45,8 +46,32 @@ export class Simulation {
   /** 0..1 through the tick currently being displayed; drives interpolation. */
   alpha = 0;
 
+  /**
+   * The generated nodes as they were before anything happened to them, kept
+   * so a save can list what changed without generating the valley again.
+   */
+  readonly baseline: NodeBaseline;
+
   constructor(genOpts: Partial<WorldGenOptions> = {}) {
     this.world = new World(genOpts);
+    this.baseline = new NodeBaseline(this.world.nodes.values());
+  }
+
+  /**
+   * Works out what the first frame shows after a load, without running a tick:
+   * a tick on load moves the clock and eats food, so loading the same save
+   * twice would not give the same village.
+   */
+  primeAfterLoad(): void {
+    const w = this.world;
+    w.refreshStockCache();
+    w.rebuildServiceFields();
+    w.foodVariety = countFoodVariety(w);
+    computeStats(w);
+    w.stats.tier = computeTier(w);
+    // The village reached that tier before it was saved: ringing the bell
+    // again on every load would announce a promotion that is old news.
+    this.lastTierNotified = Math.max(this.lastTierNotified, w.stats.tier);
   }
 
   /** Advance by real elapsed seconds, running as many fixed ticks as needed. */

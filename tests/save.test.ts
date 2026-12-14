@@ -1,7 +1,16 @@
-import { describe, expect, it } from 'vitest';
-import { computeStats, createNewGame } from '../src/sim/simulation';
+import { describe, expect, it, vi } from 'vitest';
+import * as worldgen from '../src/sim/worldgen';
+import { Simulation, computeStats, createNewGame } from '../src/sim/simulation';
 import { outputRates } from '../src/sim/output';
-import { deserialize, serialize } from '../src/sim/save';
+import {
+  deserialize,
+  MIGRATIONS,
+  OLDEST_READABLE_VERSION,
+  parseSave,
+  SAVE_VERSION,
+  SaveFormatError,
+  serialize,
+} from '../src/sim/save';
 import { startResearch } from '../src/sim/research';
 import { orderSell } from '../src/sim/economy';
 import type { BuildingId } from '../src/data/buildings';
@@ -136,10 +145,93 @@ describe('save and load', () => {
     expect(restored.contracts[0].good).toBe('planks');
   });
 
-  it('rejects a snapshot from another version', () => {
+  it('rejects a snapshot too old or too new to be read', () => {
     const sim = createNewGame(GEN);
+    const old = { ...serialize(sim, GEN), version: 1 };
+    expect(() => deserialize(old)).toThrow(SaveFormatError);
+    const future = { ...serialize(sim, GEN), version: SAVE_VERSION + 1 };
+    expect(() => deserialize(future)).toThrow(/plus récente/);
+    expect(() => parseSave('{"version": 9, "buil')).toThrow(/endommagé/);
+  });
+
+  it('has a migration for every version it claims to read', () => {
+    for (let v = OLDEST_READABLE_VERSION; v < SAVE_VERSION; v++) {
+      expect(MIGRATIONS[v], `migration ${v} → ${v + 1}`).toBeTypeOf('function');
+    }
+  });
+});
+
+describe('save fidelity', () => {
+  it('loads without running a tick', () => {
+    const sim = playedGame();
+    const before = sim.world;
+    before.refreshStockCache();
+    const data = JSON.parse(JSON.stringify(serialize(sim, GEN)));
+    const restored = deserialize(data).world;
+    // A tick on load used to eat a berry and nudge the clock: loading the
+    // same save twice must give the same village, not one a tenth of a second on.
+    expect(restored.tickCount).toBe(0);
+    expect(restored.time.elapsed).toBe(before.time.elapsed);
+    expect(restored.time.dayFraction).toBe(before.time.dayFraction);
+    expect(restored.stockOf('berries')).toBe(before.stockOf('berries'));
+    // The figures the HUD shows on the first frame are worked out anyway.
+    expect(restored.stats.population).toBe(before.villagers.length);
+  });
+
+  it('restores the random generator where it left off', () => {
+    const sim = playedGame();
+    const data = JSON.parse(JSON.stringify(serialize(sim, GEN)));
+    const restored = deserialize(data).world;
+    expect(restored.rng.serialize()).toBe(sim.world.rng.serialize());
+  });
+
+  it('never hands out the id of a demolished building again', () => {
+    const sim = createNewGame(GEN);
+    const w = sim.world;
+    const shack = place(w, 'shack')!;
+    w.removeBuilding(shack.id, false);
+    const restored = deserialize(JSON.parse(JSON.stringify(serialize(sim, GEN)))).world;
+    const next = place(restored, 'shack')!;
+    expect(next.id).toBeGreaterThan(shack.id);
+  });
+
+  it('keeps the size of an enriched deposit', () => {
+    const sim = createNewGame(GEN);
+    const w = sim.world;
+    const vein = [...w.nodes.values()].find((n) => n.kind === 'iron_vein')!;
+    vein.maxAmount *= 2;
+    vein.amount *= 2;
+    const restored = deserialize(JSON.parse(JSON.stringify(serialize(sim, GEN)))).world;
+    const back = restored.nodes.get(vein.id)!;
+    expect(back.amount).toBe(vein.amount);
+    expect(back.maxAmount).toBe(vein.maxAmount);
+  });
+});
+
+describe('save cost', () => {
+  it('serialises without regenerating the valley', () => {
+    const sim = playedGame();
+    const spy = vi.spyOn(worldgen, 'generateWorld');
     const data = serialize(sim, GEN);
-    data.version = 1;
-    expect(() => deserialize(data)).toThrow();
+    expect(spy, 'serialize régénère toute la vallée').not.toHaveBeenCalled();
+    spy.mockRestore();
+
+    // And the diff it writes is the one a pristine valley would have given.
+    const pristine = new Simulation(GEN).world;
+    const w = sim.world;
+    const removed = [...pristine.nodes.keys()].filter((id) => !w.nodes.has(id)).sort((a, b) => a - b);
+    const added = [...w.nodes.keys()].filter((id) => !pristine.nodes.has(id)).sort((a, b) => a - b);
+    const changed = [...pristine.nodes.values()]
+      .filter((n) => {
+        const live = w.nodes.get(n.id);
+        return live && (live.amount !== n.amount || live.growth !== n.growth || live.maxAmount !== n.maxAmount);
+      })
+      .map((n) => n.id)
+      .sort((a, b) => a - b);
+    expect([...data.nodes.removed].sort((a, b) => a - b)).toEqual(removed);
+    expect(data.nodes.added.map((n) => n.id).sort((a, b) => a - b)).toEqual(added);
+    expect(data.nodes.changed.map((c) => c[0]).sort((a, b) => a - b)).toEqual(changed);
+    expect(changed.length).toBeGreaterThan(0);
+    expect(removed.length).toBeGreaterThan(0);
   });
 });

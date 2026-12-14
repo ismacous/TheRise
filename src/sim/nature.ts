@@ -3,8 +3,6 @@ import { BUILDINGS } from '../data/buildings';
 import { TERRAIN, type ResourceNode } from './types';
 import type { World } from './world';
 
-let nextNaturalId = 1_000_000;
-
 /** Trees, bushes and herds. Everything that regrows on its own. */
 export function updateNature(world: World, dt: number): void {
   const growth = world.growthFactor();
@@ -54,7 +52,7 @@ function plantSapling(world: World, cx: number, cy: number, radius: number): voi
     if (world.map.occupancy[i] !== -1 || world.map.blocker[i] !== -1) continue;
     if (world.map.road[i] !== 0) continue;
     const node: ResourceNode = {
-      id: nextNaturalId++,
+      id: world.allocNaturalId(),
       kind: 'tree',
       x,
       y,
@@ -104,7 +102,7 @@ function updateHerds(world: World, dt: number): void {
       if (world.map.terrain[world.map.idx(x, y)] !== TERRAIN.FOREST) continue;
       if (!world.map.walkable(x, y)) continue;
       const node: ResourceNode = {
-        id: nextNaturalId++,
+        id: world.allocNaturalId(),
         kind: 'wild_animal',
         x,
         y,

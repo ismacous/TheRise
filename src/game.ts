@@ -3,16 +3,67 @@ import { GameRenderer, QUALITY_PRESETS, type RenderQuality } from './render/rend
 import { SoundEngine } from './render/audio';
 import { HEIGHT_SCALE } from './render/constants';
 import { createNewGame, type Simulation } from './sim/simulation';
-import { deserialize, readSave, writeSave } from './sim/save';
+import { deserialize, serialize } from './sim/save';
+import type { LoadOutcome, Loaded, SaveSlot } from './platform/saveSlot';
 import { collectRadius, gatherRadius } from './sim/levels';
 import type { Building } from './sim/types';
 import type { World } from './sim/world';
 import type { WorldGenOptions } from './sim/worldgen';
 import type { GameApi, QualityLevel, SheetId } from './ui/api';
 import { UiShell } from './ui/shell';
-import { askText, closeDialogs } from './ui/dialog';
+import { askChoice, askText, closeDialogs, type Choice } from './ui/dialog';
 
 const AUTOSAVE_INTERVAL = 120;
+
+/**
+ * Asks the player what to do with a save the game cannot read, and applies
+ * the answer to the slot. Until this resolves the slot stays locked, so no
+ * autosave can overwrite the file. Resolves with the backup when the player
+ * takes it, null otherwise.
+ *
+ * `running` is true when a village is already being played (the « Charger »
+ * button) and false at startup, where both other answers start a new valley.
+ */
+export async function resolveUnreadableSave(
+  slot: SaveSlot,
+  outcome: Extract<LoadOutcome<Simulation>, { kind: 'unreadable' }>,
+  running: boolean,
+): Promise<Loaded<Simulation> | null> {
+  type Answer = 'backup' | 'aside' | 'discard';
+  const text = [outcome.message];
+  if (outcome.code === 'too-new') text.push('Mettez le jeu à jour pour la retrouver.');
+  const backup = outcome.backup;
+  if (backup) {
+    const when = new Date(backup.data.savedAt).toLocaleString('fr-FR', {
+      day: 'numeric',
+      month: 'long',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+    text.push(`Une copie de secours du ${when} (jour ${backup.data.time.day}) peut être reprise.`);
+  }
+  text.push(
+    running
+      ? '« La garder de côté » la conserve à part ; « L’effacer » la supprime. Votre partie en cours continue.'
+      : '« La garder de côté » la conserve à part, une prochaine version saura peut-être la relire ; « Recommencer » l’efface. Les deux commencent une nouvelle vallée.',
+  );
+  text.push('Rien ne sera écrasé tant que vous n’avez pas choisi.');
+
+  const choices: Choice<Answer>[] = [];
+  if (backup) choices.push({ id: 'backup', label: 'Reprendre la copie de secours', tone: 'primary' });
+  choices.push({ id: 'aside', label: 'La garder de côté', tone: backup ? undefined : 'primary' });
+  choices.push({ id: 'discard', label: running ? 'L’effacer' : 'Recommencer', tone: 'danger' });
+
+  const answer = await askChoice<Answer>({ title: 'Sauvegarde illisible', text, choices, stacked: true });
+  if (answer === 'discard') {
+    await slot.discard();
+    return null;
+  }
+  // Taking the backup sets the unreadable file aside too: it must not linger
+  // where the next write would look for the save.
+  await slot.setAside();
+  return answer === 'backup' ? backup : null;
+}
 
 const RESOURCE_LABELS: Partial<Record<NodeKind, string>> = {
   tree: 'arbres',
@@ -64,12 +115,22 @@ export class Game implements GameApi {
   private lastTime = 0;
   private fpsSamples: number[] = [];
   private autosaveTimer = AUTOSAVE_INTERVAL;
+  private readonly slot: SaveSlot;
+  /** Set once the village was saved on the way out; cleared on coming back. */
+  private savedOnLeave = false;
   private paintedThisDrag = new Set<number>();
   /** Live feedback for the placement banner: resources inside the radius. */
   placementInfo: { valid: boolean; reason: string; resources: number; label: string } | null = null;
 
-  constructor(canvas: HTMLCanvasElement, uiRoot: HTMLElement, sim: Simulation, gen: Partial<WorldGenOptions>) {
+  constructor(
+    canvas: HTMLCanvasElement,
+    uiRoot: HTMLElement,
+    sim: Simulation,
+    gen: Partial<WorldGenOptions>,
+    slot: SaveSlot,
+  ) {
     this.canvas = canvas;
+    this.slot = slot;
     this.sim = sim;
     this.genOptions = gen;
     this.quality = detectQuality();
@@ -336,36 +397,53 @@ export class Game implements GameApi {
     this.ui.markSheetDirty();
   }
 
-  async save(): Promise<void> {
-    try {
-      await writeSave(this.sim, this.genOptions);
-      this.world.notify('Partie sauvegardée', 'save', 'good');
-    } catch (err) {
+  /**
+   * Writes the village to the slot. Resolves false when nothing was written:
+   * the slot is locked on an unreadable save, or the device refused.
+   */
+  private persist(): Promise<boolean> {
+    if (this.slot.isLocked) return Promise.resolve(false);
+    return this.slot.write(serialize(this.sim, this.genOptions)).catch((err: unknown) => {
       console.error(err);
+      return false;
+    });
+  }
+
+  async save(): Promise<void> {
+    if (await this.persist()) {
+      this.world.notify('Partie sauvegardée', 'save', 'good');
+    } else {
       this.world.notify('Échec de la sauvegarde', 'warn', 'bad');
     }
   }
 
   async load(): Promise<boolean> {
-    const data = await readSave();
-    if (!data) {
+    let outcome: LoadOutcome<Simulation>;
+    try {
+      outcome = await this.slot.load((data) => deserialize(data));
+    } catch (err) {
+      console.error(err);
+      this.world.notify('Sauvegarde inaccessible', 'warn', 'bad');
+      return false;
+    }
+    if (outcome.kind === 'empty') {
       this.world.notify('Aucune sauvegarde trouvée', 'save', 'bad');
       return false;
     }
-    try {
-      const sim = deserialize(data);
-      this.replaceSimulation(sim, data.gen);
-      this.world.notify('Partie chargée', 'save', 'good');
+    if (outcome.kind === 'ok') {
+      this.replaceSimulation(outcome.value, outcome.data.gen);
+      this.world.notify(outcome.from === 'backup' ? 'Copie de secours chargée' : 'Partie chargée', 'save', 'good');
       return true;
-    } catch (err) {
-      console.error(err);
-      this.world.notify('Sauvegarde illisible', 'warn', 'bad');
-      return false;
     }
+    const backup = await resolveUnreadableSave(this.slot, outcome, true);
+    if (!backup) return false;
+    this.replaceSimulation(backup.value, backup.data.gen);
+    this.world.notify('Copie de secours chargée', 'save', 'good');
+    return true;
   }
 
-  async hasSave(): Promise<boolean> {
-    return (await readSave()) !== null;
+  hasSave(): Promise<boolean> {
+    return this.slot.hasSave();
   }
 
   restart(seed?: string): void {
@@ -452,7 +530,7 @@ export class Game implements GameApi {
       this.autosaveTimer -= dt;
       if (this.autosaveTimer <= 0) {
         this.autosaveTimer = AUTOSAVE_INTERVAL;
-        void writeSave(this.sim, this.genOptions).catch(() => undefined);
+        void this.persist();
       }
     }
   }
@@ -560,19 +638,31 @@ export class Game implements GameApi {
     // Android WebView keeps its AudioContext running in the background: a
     // storm you walked away from carried on through a locked screen until the
     // app was killed from the task switcher.
+    // Hiding the app fires both `visibilitychange` and `pagehide`: one save
+    // is enough, the second would only serialise the same village again.
+    const saveOnLeave = (): void => {
+      if (this.savedOnLeave) return;
+      this.savedOnLeave = true;
+      this.autosaveTimer = AUTOSAVE_INTERVAL;
+      void this.persist();
+    };
     document.addEventListener('visibilitychange', () => {
       if (document.hidden) {
         this.sound.suspend();
-        void writeSave(this.sim, this.genOptions).catch(() => undefined);
+        saveOnLeave();
       } else {
+        this.savedOnLeave = false;
         this.sound.resume();
       }
     });
     window.addEventListener('pagehide', () => {
       this.sound.suspend();
-      void writeSave(this.sim, this.genOptions).catch(() => undefined);
+      saveOnLeave();
     });
-    window.addEventListener('pageshow', () => this.sound.resume());
+    window.addEventListener('pageshow', () => {
+      this.savedOnLeave = false;
+      this.sound.resume();
+    });
     // `freeze` is the one the Android WebView fires reliably when the app is
     // put aside without the page being hidden first.
     window.addEventListener('freeze', () => this.sound.suspend());

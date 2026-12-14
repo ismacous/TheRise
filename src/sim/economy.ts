@@ -10,8 +10,6 @@ const TAX_PER_ADULT_PER_DAY = 2.2;
 /** Happiness swing between a tax-free village and a confiscatory one. */
 const TAX_HAPPINESS_SWING = 26;
 
-let nextContractId = 1;
-
 export interface PartnerRuntime {
   /** Units currently available for each good the partner sells. */
   stock: Partial<Record<GoodId, number>>;
@@ -129,7 +127,7 @@ export function orderBuy(world: World, partnerId: string, good: GoodId, amount: 
   world.spend(total, 'purchase');
   rt.stock[good] = available - qty;
   const c: TradeContract = {
-    id: nextContractId++,
+    id: world.allocContractId(),
     partnerId,
     direction: 'buy',
     good,
@@ -160,7 +158,7 @@ export function orderSell(world: World, partnerId: string, good: GoodId, amount:
   rt.demand[good] = wanted - qty;
   const unit = sellPrice(world, p, good);
   const c: TradeContract = {
-    id: nextContractId++,
+    id: world.allocContractId(),
     partnerId,
     direction: 'sell',
     good,

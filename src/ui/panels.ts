@@ -66,7 +66,7 @@ import type { Building, Villager } from '../sim/types';
 import type { GameApi, SheetId } from './api';
 import { bar, el, onTap } from './dom';
 import { icon, pastille, type IconName } from './icons';
-import { askText } from './dialog';
+import { askConfirm, askText } from './dialog';
 import {
   CATEGORY_LABEL as GOOD_CATEGORY_LABEL,
   CATEGORY_ORDER as GOOD_CATEGORY_ORDER,
@@ -2286,7 +2286,17 @@ function renderSettings(api: GameApi, body: HTMLElement, refresh: Refresh): void
   });
   const loadBtn = el('button', { class: 'btn', text: 'Charger' });
   onTap(loadBtn, () => {
-    void api.load();
+    // Loading throws away everything since the last save: never on one tap.
+    void askConfirm({
+      title: 'Revenir à la sauvegarde ?',
+      text: [
+        'La partie en cours sera remplacée par la dernière sauvegarde.',
+        'Ce qui s’est passé depuis sera perdu.',
+      ],
+      confirm: 'Charger',
+    }).then((ok) => {
+      if (ok) void api.load();
+    });
   });
   body.append(el('div', { class: 'btn-row' }, [saveBtn, loadBtn]));
 
