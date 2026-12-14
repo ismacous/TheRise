@@ -1,7 +1,7 @@
 import { clamp } from '../core/util';
 import { BUILDINGS } from '../data/buildings';
 import { SEASONS, type Building, type WeatherKind } from './types';
-import { createVillager } from './villagers';
+import { ADULT_AGE, createVillager, OLD_AGE } from './villagers';
 import type { World } from './world';
 
 // ── Weather ────────────────────────────────────────────────────────────────
@@ -254,8 +254,13 @@ function startBlessing(world: World): void {
   });
 }
 
-function startBumperCrop(world: World): void {
-  const fields = world.buildingList.filter((b) => BUILDINGS[b.def].category === 'farming');
+export function startBumperCrop(world: World): void {
+  // Fields only — a henhouse has no harvest — and none at all is no event:
+  // it used to be announced to villages that had never sown a seed.
+  const fields = world.buildingList.filter(
+    (b) => b.state === 'active' && BUILDINGS[b.def].category === 'farming' && !BUILDINGS[b.def].livestock,
+  );
+  if (fields.length === 0) return;
   for (const f of fields) f.work += BUILDINGS[f.def].recipe?.work ?? 0;
   world.pushEvent({
     kind: 'bumper_crop',
@@ -269,7 +274,7 @@ function startBumperCrop(world: World): void {
   });
 }
 
-function startWanderingFamily(world: World): void {
+export function startWanderingFamily(world: World): void {
   const free = world.stats.housingCapacity - world.stats.population;
   if (free < 3) return;
   const hall = world.buildingList.find((b) => b.def === 'town_hall');
@@ -277,11 +282,16 @@ function startWanderingFamily(world: World): void {
   const ey = hall ? hall.cy : world.startY;
   const adults = 2;
   const kids = world.rng.int(1, 3);
+  // Ages in game days: adulthood at ADULT_AGE, old age at OLD_AGE. The
+  // family used to arrive aged 22 to 38 — most of them already old — with
+  // "children" who were mostly adults.
   for (let i = 0; i < adults; i++) {
-    createVillager(world, ex + world.rng.range(-2, 2), ey + world.rng.range(-2, 2), world.rng.range(22, 38), i === 0);
+    const age = world.rng.range(ADULT_AGE + 4, OLD_AGE - 8);
+    createVillager(world, ex + world.rng.range(-2, 2), ey + world.rng.range(-2, 2), age, i === 0);
   }
   for (let i = 0; i < kids; i++) {
-    createVillager(world, ex + world.rng.range(-2, 2), ey + world.rng.range(-2, 2), world.rng.range(1, 12));
+    const age = world.rng.range(0.5, ADULT_AGE - 0.5);
+    createVillager(world, ex + world.rng.range(-2, 2), ey + world.rng.range(-2, 2), age);
   }
   world.pushEvent({
     kind: 'wandering_family',

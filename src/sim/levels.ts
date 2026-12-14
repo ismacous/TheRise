@@ -25,9 +25,16 @@ const RADIUS_PER_LEVEL = 0.18;
  * `cap` is the ceiling the research tree currently allows. It starts at 1:
  * improving anything at all is something the player studies for, rather than
  * a button that has always been there.
+ *
+ * A building with a next tier normally climbs by changing definition and
+ * stays at level I. `inPlace` is for the one that cannot: a sawmill nowhere
+ * near a river will never be a water sawmill, and it used to be stuck at
+ * level I for the whole game because of where it was put. See
+ * `World.climbsInPlace`.
  */
-export function maxLevelOf(defId: BuildingId, cap = MAX_IN_PLACE_LEVEL): number {
-  return BUILDINGS[defId].upgradesTo ? 1 : Math.min(MAX_IN_PLACE_LEVEL, Math.max(1, cap));
+export function maxLevelOf(defId: BuildingId, cap = MAX_IN_PLACE_LEVEL, inPlace = false): number {
+  if (BUILDINGS[defId].upgradesTo && !inPlace) return 1;
+  return Math.min(MAX_IN_PLACE_LEVEL, Math.max(1, cap));
 }
 
 /** Worker slots this building currently offers. */
@@ -93,36 +100,85 @@ export interface UpgradeTarget {
  * What improving this building would produce, or null when it cannot be
  * improved — either because it is maxed out or because `cap`, the ceiling the
  * research tree allows, has not been raised that far yet.
+ *
+ * `inPlace` sends a building that has a next tier down the in-place path
+ * instead (see `maxLevelOf`).
  */
-export function upgradeTargetOf(b: Building, cap = MAX_IN_PLACE_LEVEL): UpgradeTarget | null {
+export function upgradeTargetOf(
+  b: Building,
+  cap = MAX_IN_PLACE_LEVEL,
+  inPlace = false,
+): UpgradeTarget | null {
   const def = BUILDINGS[b.def];
-  if (def.upgradesTo) {
-    const next = BUILDINGS[def.upgradesTo];
+  if (def.upgradesTo && !inPlace) return { toLevel: 1, ...upgradeBill(b.def, def.upgradesTo, 1) };
+  if (b.level >= maxLevelOf(b.def, cap, inPlace)) return null;
+  const level = b.level + 1;
+  return { toLevel: level, ...upgradeBill(b.def, null, level) };
+}
+
+/**
+ * What an improvement costs, from what it turns into. Kept apart so a
+ * cancelled or failed improvement can be refunded exactly what was taken,
+ * without storing the bill on the building.
+ */
+export function upgradeBill(
+  fromDef: BuildingId,
+  toDef: BuildingId | null,
+  toLevel: number,
+): Omit<UpgradeTarget, 'toLevel'> {
+  if (toDef) {
+    const next = BUILDINGS[toDef];
     return {
-      toDef: def.upgradesTo,
-      toLevel: 1,
+      toDef,
       name: next.name,
       cost: next.cost,
       goldCost: next.goldCost,
       work: Math.max(30, next.buildWork * 0.7),
     };
   }
-  if (b.level >= maxLevelOf(b.def, cap)) return null;
-  const level = b.level + 1;
+  const def = BUILDINGS[fromDef];
   // An in-place level costs a growing share of the original build.
-  const scale = 0.7 + (level - 2) * 0.5;
+  const scale = 0.7 + (toLevel - 2) * 0.5;
   const cost: Partial<Record<GoodId, number>> = {};
   for (const [g, amount] of Object.entries(def.cost)) {
     cost[g as GoodId] = Math.max(1, Math.round((amount as number) * scale));
   }
   return {
     toDef: null,
-    toLevel: level,
-    name: `${def.name} ${'I'.repeat(level)}`,
+    name: `${def.name} ${'I'.repeat(toLevel)}`,
     cost,
-    goldCost: Math.round(def.goldCost * scale) + 10 * level,
+    goldCost: Math.round(def.goldCost * scale) + 10 * toLevel,
     work: Math.max(25, def.buildWork * 0.6 * scale),
   };
+}
+
+/**
+ * Fractions of a unit each building has made but not yet handed over, by
+ * good. Kept beside the building rather than on it: it is never more than one
+ * unit per good, so a saved game can afford to forget it.
+ */
+const outputCarry = new WeakMap<Building, Partial<Record<GoodId, number>>>();
+
+/**
+ * Whole units to hand over for a batch that made `exact` of a good, carrying
+ * the fraction over to the next batch.
+ *
+ * Every batch used to be rounded on its own, and the rounding ate the levels:
+ * a smelter makes one ingot a batch, and one times 1.35 rounds back to one, so
+ * level II bought a worker's slot and nothing else. Carrying the fraction
+ * pays out the 0.35 every third batch instead.
+ */
+export function wholeUnits(b: Building, good: GoodId, exact: number): number {
+  let carry = outputCarry.get(b);
+  if (!carry) {
+    carry = {};
+    outputCarry.set(b, carry);
+  }
+  const total = exact + (carry[good] ?? 0);
+  // The epsilon keeps 3 × 0.35 + … from landing a hair under a whole unit.
+  const units = Math.floor(total + 1e-9);
+  carry[good] = Math.max(0, total - units);
+  return units;
 }
 
 /** Display name including the level, e.g. "Scierie II". */

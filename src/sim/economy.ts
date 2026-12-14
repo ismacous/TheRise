@@ -258,19 +258,45 @@ export function taxHappiness(world: World): number {
 }
 
 /** Village tier, from hamlet (1) to great city (6). */
+/** What each rank of the village asks for, from rank 2 upward. */
+const RANK_NEEDS: Array<{ tier: number; population: number; happiness: number; services: number }> = [
+  { tier: 2, population: 25, happiness: 45, services: 0 },
+  { tier: 3, population: 60, happiness: 50, services: 2 },
+  { tier: 4, population: 120, happiness: 55, services: 4 },
+  { tier: 5, population: 220, happiness: 60, services: 5 },
+  { tier: 6, population: 380, happiness: 65, services: 6 },
+];
+
+function serviceCount(world: World): number {
+  return world.buildingList.filter(
+    (b) => b.state === 'active' && ['market', 'chapel', 'tavern', 'university', 'grand_market'].includes(b.def),
+  ).length;
+}
+
 export function computeTier(world: World): number {
   const pop = world.stats.population;
   const happy = world.stats.happiness;
-  const services = world.buildingList.filter(
-    (b) => b.state === 'active' && ['market', 'chapel', 'tavern', 'university', 'grand_market'].includes(b.def),
-  ).length;
+  const services = serviceCount(world);
   let tier = 1;
-  if (pop >= 25 && happy >= 45) tier = 2;
-  if (pop >= 60 && happy >= 50 && services >= 2) tier = 3;
-  if (pop >= 120 && happy >= 55 && services >= 4) tier = 4;
-  if (pop >= 220 && happy >= 60 && services >= 5) tier = 5;
-  if (pop >= 380 && happy >= 65 && services >= 6) tier = 6;
+  for (const r of RANK_NEEDS) {
+    if (pop >= r.population && happy >= r.happiness && services >= r.services) tier = r.tier;
+  }
   return tier;
+}
+
+/**
+ * How many of a rank's three conditions — population, happiness, services —
+ * the village meets right now, out of three. What an objective that promises
+ * a rank shows as its progress.
+ */
+export function rankProgress(world: World, tier: number): [number, number] {
+  const r = RANK_NEEDS.find((n) => n.tier === tier);
+  if (!r) return [0, 3];
+  const met =
+    (world.stats.population >= r.population ? 1 : 0) +
+    (world.stats.happiness >= r.happiness ? 1 : 0) +
+    (serviceCount(world) >= r.services ? 1 : 0);
+  return [met, 3];
 }
 
 export const TIER_NAMES = [

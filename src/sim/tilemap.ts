@@ -100,7 +100,8 @@ export class TileMap {
   }
 
   /** True when the whole footprint is free, flat enough and on land. */
-  canPlace(x: number, y: number, w: number, h: number, maxSlope = 1.15): boolean {
+  /** `ignoreOccupancy` asks about the ground alone: is it dry, flat, on the map? */
+  canPlace(x: number, y: number, w: number, h: number, maxSlope = 1.15, ignoreOccupancy = false): boolean {
     if (x < 1 || y < 1 || x + w > this.width - 1 || y + h > this.height - 1) return false;
     let min = Infinity;
     let max = -Infinity;
@@ -108,7 +109,7 @@ export class TileMap {
       for (let i = x; i < x + w; i++) {
         const k = this.idx(i, j);
         if (this.terrain[k] === TERRAIN.WATER) return false;
-        if (this.occupancy[k] !== -1) return false;
+        if (!ignoreOccupancy && this.occupancy[k] !== -1) return false;
         const e = this.elevation[k];
         if (e < min) min = e;
         if (e > max) max = e;

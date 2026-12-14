@@ -12,7 +12,7 @@ date ; c'est l'ordre dans lequel les ajouts auraient le plus de valeur.
 - Quatre saisons, cycle jour/nuit, météo, incendies, épidémies, événements
 - Commerce à quatre paliers : relation, prestige, marge du caravanier et
   saisons propres à chaque partenaire, sans aucun aller-retour rentable
-- 17 objectifs guidés
+- 18 objectifs guidés
 - Page Économie : courbes des recettes, dépenses, trésor, bonheur, population
   et vivres sur une année de jeu, avec la ventilation de chaque pièce gagnée
   ou dépensée par source

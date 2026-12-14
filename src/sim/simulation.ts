@@ -1,3 +1,4 @@
+import { Rng } from '../core/rng';
 import { clamp } from '../core/util';
 import type { BuildingId } from '../data/buildings';
 import { updateVillager } from './behaviour';
@@ -16,6 +17,7 @@ import {
 } from './population';
 import { housingCapacity } from './levels';
 import { updateObjectives } from './objectives';
+import { updateConsumables } from './consumables';
 import { updateBuildingMeters } from './output';
 import { updateResearch } from './research';
 import { NUTRITION_PER_DAY, countFoodVariety, createVillager, rescueIfTrapped } from './villagers';
@@ -119,6 +121,7 @@ export class Simulation {
     this.outputTimer -= dt;
     if (this.outputTimer <= 0) {
       updateBuildingMeters(w, 1 - this.outputTimer);
+      updateConsumables(w, 1 - this.outputTimer);
       this.outputTimer = 1;
     }
 
@@ -314,20 +317,26 @@ function placeNear(w: World, def: BuildingId, x: number, y: number, instant: boo
  * except look evocative and hand back salvage when the player clears them.
  */
 function scatterRuins(w: World, cx: number, cy: number): void {
-  const count = w.rng.int(5, 8);
+  // A stream of its own, drawn from the world's: what the scenery looks like
+  // must not shift every roll the game makes afterwards.
+  const rng = new Rng(w.rng.int(1, 0x7fffffff));
+  const count = rng.int(5, 8);
   let placed = 0;
   for (let attempt = 0; attempt < 120 && placed < count; attempt++) {
-    const a = w.rng.range(0, Math.PI * 2);
-    const r = w.rng.range(7, 22);
+    const a = rng.range(0, Math.PI * 2);
+    const r = rng.range(7, 22);
     const x = Math.round(cx + Math.cos(a) * r);
     const y = Math.round(cy + Math.sin(a) * r);
-    const def: BuildingId = w.rng.chance(0.6) ? 'shack' : 'cottage';
-    if (!w.canPlace(def, x, y).ok) continue;
-    const b = w.place(def, x, y, w.rng.int(0, 3), true);
+    const def: BuildingId = rng.chance(0.6) ? 'shack' : 'cottage';
+    // Scenery, not construction: no study gates it and nobody pays for it.
+    // Asking the research tree turned every would-be cottage into a refusal,
+    // and 97 ruins out of 97 were shacks.
+    if (!w.canPlace(def, x, y, 0, true).ok) continue;
+    const b = w.place(def, x, y, rng.int(0, 3), true, { scenery: true });
     if (!b) continue;
     b.state = 'ruined';
     b.enabled = false;
-    b.delivered = { logs: w.rng.int(6, 14), stone: w.rng.int(0, 8) };
+    b.delivered = { logs: rng.int(6, 14), stone: rng.int(0, 8) };
     placed++;
   }
 }

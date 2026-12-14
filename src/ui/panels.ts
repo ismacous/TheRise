@@ -41,7 +41,6 @@ import {
   housingCapacity,
   outputMultiplier,
   serviceRadius,
-  upgradeTargetOf,
   workerSlots,
 } from '../sim/levels';
 import { repairGoldCost, siteCost, siteWork } from '../sim/build';
@@ -67,6 +66,7 @@ import type { GameApi, SheetId } from './api';
 import { bar, el, onTap } from './dom';
 import { icon, pastille, type IconName } from './icons';
 import { askText } from './dialog';
+import { describeEffect } from './describe';
 import {
   CATEGORY_LABEL as GOOD_CATEGORY_LABEL,
   CATEGORY_ORDER as GOOD_CATEGORY_ORDER,
@@ -663,44 +663,6 @@ function researchCard(api: GameApi, def: ResearchDef, refresh: Refresh): HTMLEle
   return card;
 }
 
-function describeEffect(e: { kind: string } & Record<string, unknown>): string {
-  const pct = (m: number): string => `${m >= 1 ? '+' : ''}${Math.round((m - 1) * 100)} %`;
-  switch (e.kind) {
-    case 'work_speed': {
-      const prof = e.profession ? PROFESSIONS[e.profession as keyof typeof PROFESSIONS] : undefined;
-      return `Travail ${pct(e.mul as number)}${prof ? ` (${prof.name})` : ''}`;
-    }
-    case 'gather_yield':
-      return `Rendement ${pct(e.mul as number)}`;
-    case 'craft_yield':
-      return `Production ${pct(e.mul as number)}`;
-    case 'move_speed':
-      return `Déplacement ${pct(e.mul as number)}`;
-    case 'carry_capacity':
-      return `Portage ${pct(e.mul as number)}`;
-    case 'happiness':
-      return `Bonheur +${e.add}`;
-    case 'food_upkeep':
-      return `Consommation ${pct(e.mul as number)}`;
-    case 'trade_tier':
-      return `Route de commerce ${e.value}`;
-    case 'deposit_richness':
-      return `Filons ${pct(e.mul as number)}`;
-    case 'research_rate':
-      return `Recherche ${pct(e.mul as number)}`;
-    case 'fire_risk':
-      return `Risque d'incendie ${pct(e.mul as number)}`;
-    case 'disease_resist':
-      return `Maladies ${pct(e.mul as number)}`;
-    case 'build_speed':
-      return `Chantiers ${pct(e.mul as number)}`;
-    case 'storage':
-      return `Stockage ${pct(e.mul as number)}`;
-    default:
-      return '';
-  }
-}
-
 // ── Trade ──────────────────────────────────────────────────────────────────
 
 function renderTrade(api: GameApi, body: HTMLElement, refresh: Refresh): void {
@@ -842,12 +804,17 @@ function renderTrade(api: GameApi, body: HTMLElement, refresh: Refresh): void {
   if (locked.length > 0) {
     body.append(el('div', { class: 'section-title', text: 'Routes à débloquer' }));
     for (const p of locked) {
+      // Say which study opens the road, not only its number.
+      const opener = Object.values(RESEARCH).find((r) =>
+        r.effects.some((e) => e.kind === 'trade_tier' && e.value === p.tier),
+      );
+      const via = opener ? ` · ${opener.name}` : '';
       body.append(
         el('div', { class: 'offer-row' }, [
           icon('lock'),
           el('span', { class: 'grow' }, [
             el('div', { text: p.name }),
-            el('div', { class: 'qty', text: `${PARTNER_KIND_LABEL[p.kind]} · palier ${p.tier}` }),
+            el('div', { class: 'qty', text: `${PARTNER_KIND_LABEL[p.kind]} · palier ${p.tier}${via}` }),
           ]),
         ]),
       );
@@ -1962,8 +1929,9 @@ function renderBuilding(api: GameApi, body: HTMLElement, refresh: Refresh): void
   const actions = el('div', { class: 'btn-row' });
 
   if (b.state === 'active' && !b.upgrade) {
-    const target = upgradeTargetOf(b, w.modifiers.buildingLevel);
-    if (!target && b.level < MAX_IN_PLACE_LEVEL && !BUILDINGS[b.def].upgradesTo) {
+    const target = w.upgradeTarget(b);
+    const inPlace = !BUILDINGS[b.def].upgradesTo || w.climbsInPlace(b);
+    if (!target && b.level < MAX_IN_PLACE_LEVEL && inPlace) {
       body.append(
         el('div', { class: 'section-title', text: 'Amélioration' }),
         el('div', {
@@ -2004,6 +1972,15 @@ function renderBuilding(api: GameApi, body: HTMLElement, refresh: Refresh): void
       }
       body.append(costs);
       if (!check.ok) body.append(el('div', { class: 'card-desc', text: check.reason }));
+      const next = BUILDINGS[b.def].upgradesTo;
+      if (next && !target.toDef) {
+        body.append(
+          el('div', {
+            class: 'card-desc',
+            text: `${BUILDINGS[next].name} ne peut pas se bâtir ici : ce bâtiment monte en niveau sur place.`,
+          }),
+        );
+      }
     }
   }
 

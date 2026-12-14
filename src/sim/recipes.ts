@@ -1,6 +1,34 @@
 import { BUILDINGS, type BuildingId, type Recipe } from '../data/buildings';
 import type { GoodId } from '../data/goods';
+import { outputMultiplier, wholeUnits } from './levels';
+import { gatherYieldFor, type Modifiers } from './modifiers';
 import type { Building } from './types';
+
+/**
+ * Multiplier on one batch of this building's recipe: its level, and for the
+ * fields the farming studies.
+ */
+export function batchMultiplier(m: Modifiers, b: Building): number {
+  const def = BUILDINGS[b.def];
+  let mul = m.craftYield * outputMultiplier(b);
+  // Fields are recipes, not gathering, so the harvest studies never reached
+  // them: « Assolement triennal » cost 4 620 coins and did nothing at all.
+  if (def.category === 'farming') mul *= gatherYieldFor(m, def.profession);
+  return mul;
+}
+
+/**
+ * Whole units one finished batch hands over, good by good. The fraction a
+ * level or a study adds is carried to the next batch rather than rounded
+ * away (see `wholeUnits`), so it is consumed: call it once per batch.
+ */
+export function batchOutputs(m: Modifiers, b: Building, recipe: Recipe): Array<[GoodId, number]> {
+  const mul = batchMultiplier(m, b);
+  return (Object.entries(recipe.outputs) as Array<[GoodId, number]>).map(([good, amount]) => [
+    good,
+    wholeUnits(b, good, amount * mul),
+  ]);
+}
 
 /** The recipe a workshop is currently set to produce. */
 export function activeRecipe(b: Building): Recipe | undefined {

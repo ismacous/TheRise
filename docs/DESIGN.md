@@ -13,7 +13,9 @@ Deux mots gouvernent chaque décision : **chill** et **satisfaction**.
   qui puisse arriver est un incendie ou un hiver mal préparé, et le village s'en
   remet.
 - Satisfaction : voir la vallée se remplir. Chaque recherche débloque un métier
-  visible à l'écran, chaque amélioration change la silhouette d'un bâtiment.
+  visible à l'écran ou un effet nommé sur sa carte (l'impôt, une route de
+  commerce, un niveau de bâtiment), chaque amélioration change la silhouette
+  d'un bâtiment.
 
 Conséquences directes :
 
@@ -37,12 +39,17 @@ est atteignable en quelques minutes de jeu.
 
 ### L'arbre de recherche : cinq ères
 
-L'arbre est découpé en cinq **ères** de sept à treize études. Une ère ne
+L'arbre est découpé en cinq **ères** de huit à quatorze études. Une ère ne
 s'ouvre que lorsque la précédente est entièrement terminée. C'est ce qui
 garantit qu'une chaîne n'est jamais débloquée à moitié : la chasse et la
-boucherie sont une seule étude, le moulin et le four aussi. Un test vérifie
-qu'aucun bâtiment débloqué ne consomme un bien qu'aucune ère antérieure ne
-produit.
+boucherie sont une seule étude, le moulin et le four aussi.
+
+Un test (`tests/data.test.ts`) calcule, ère par ère et sans commerce, tout ce
+que le village peut produire — le stock des fondateurs ne compte que pour
+bâtir — et vérifie que chaque bâtiment débloqué à l'ère N est **constructible
+et alimenté** à l'ère N. L'ancien test ne regardait que les recettes : le
+marché a ainsi coûté du tissu deux ères avant le premier métier à tisser, et
+la mine de fer des outils que seul le fer permettait de forger.
 
 | Ère | Nom | Ce qu'elle ouvre |
 |---|---|---|
@@ -58,7 +65,11 @@ Trois verrous :
   affecté non plus. Un hall vide avançait tout seul, assez lentement pour
   passer inaperçu et assez vite pour qu'on puisse gravir tout l'arbre sans
   jamais y mettre personne. Chaque érudit ajoute 0,6 à la vitesse d'étude, les
-  chandelles la multiplient par 1,35.
+  chandelles la multiplient par 1,35 tant qu'il en reste : chaque érudit en
+  brûle douze par jour d'étude (`burns` dans `data/buildings.ts`). Une seule
+  chandelle livrée valait autrefois le bonus pour toute la partie. La
+  chapelle brûle les siennes de la même façon, et son rayonnement gagne un
+  tiers tant qu'elle en a.
 - **L'argent.** Une étude coûte des pièces. Les prix montent d'une ère à
   l'autre : on les débloquait trop facilement, et la partie était finie avant
   son milieu. Un test refuse une ère qui coûterait moins cher que la
@@ -152,9 +163,12 @@ poisson ─► [fumoir] + charbon ─► poisson fumé
 
 Trois dépendances croisées structurent la partie :
 
-1. **Le combustible.** Boulangerie, fonderie, four à briques et fumoir veulent
-   du charbon. La charbonnière (bois) le fournit tôt, la mine plus tard et en
-   quantité. C'est le premier goulot d'étranglement intéressant.
+1. **Le combustible.** Boulangerie, fonderie, four à briques, fumoir et
+   cirerie veulent du charbon. La charbonnière (bois) le fournit tôt, la mine
+   plus tard et en quantité : chacun de ces ateliers a deux recettes, l'une au
+   charbon de bois, l'autre au charbon de mine, et le joueur choisit. La forge
+   aussi, dans l'autre sens. C'est le premier goulot d'étranglement
+   intéressant.
 2. **Les plumes.** Le poulailler est le premier palier d'élevage et alimente à
    la fois les flèches et les vêtements d'hiver.
 3. **Les flèches.** Le pavillon de chasse en consomme. Sans fléchier, la chasse
@@ -205,6 +219,18 @@ Sept familles montent en gamme sur place, en conservant l'équipe et le stock :
 | Scierie | Scierie | Scierie hydraulique | — | — |
 | Marché | Marché | Grand marché | — | — |
 | Stockage | Entrepôt | Grand entrepôt | — | — |
+
+Un palier qui ne peut pas se bâtir là où se trouve le bâtiment — une scierie
+loin de la rivière, une mine dont le puits élargi sortirait du terrain
+praticable — ne bloque plus tout : le bâtiment monte alors en niveau **sur
+place** (II puis III), comme n'importe quel atelier. Seules les raisons
+durables comptent (berge, filon, relief) ; un voisin dans le passage reste un
+« pas assez de place », puisque le joueur peut le déplacer. La mine profonde
+se creuse sur n'importe quel filon, pas seulement sur le charbon.
+
+Une amélioration se paie **une fois**, au lancement du chantier. Si la place
+manque à la fin, tout est remboursé et le joueur est prévenu ; annuler les
+travaux rembourse aussi.
 
 ---
 
@@ -434,7 +460,11 @@ entier ne coûte pas plus cher qu'un seul atelier.
 
 ## 8. Commerce
 
-Dix partenaires répartis sur quatre paliers, débloqués par la recherche :
+Dix partenaires répartis sur quatre paliers, débloqués par la recherche —
+« Comptoir de commerce » (ère 3), « Routes marchandes » (ère 4), « Charte de
+guilde » et « Routes lointaines » (ère 5). Les paliers s'ouvrent dans
+l'ordre : étudier les routes lointaines avant la charte n'ouvre rien tant que
+la charte n'est pas signée.
 
 | Palier | Type | Caractère |
 |---|---|---|
