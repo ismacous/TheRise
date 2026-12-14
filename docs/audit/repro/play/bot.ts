@@ -1,11 +1,11 @@
 // Headless "reasonable player" for The Rise. Never touches the repo: imports only.
-import { createNewGame, computeStats, type Simulation } from '../../../../src/sim/simulation';
+import { computeStats, type Simulation } from '../../../../src/sim/simulation';
 import { BUILDINGS, type BuildingId } from '../../../../src/data/buildings';
 import { RESEARCH, type ResearchId } from '../../../../src/data/research';
-import { GOODS, type GoodId } from '../../../../src/data/goods';
+import { type GoodId } from '../../../../src/data/goods';
 import { TRADE_PARTNERS } from '../../../../src/data/trade';
-import { workerSlots, housingCapacity, upgradeTargetOf } from '../../../../src/sim/levels';
-import { startResearch, availableResearch, unlockedTier, canStartResearch } from '../../../../src/sim/research';
+import { workerSlots, upgradeTargetOf } from '../../../../src/sim/levels';
+import { startResearch, availableResearch, canStartResearch } from '../../../../src/sim/research';
 import { orderBuy, orderSell, sellPrice, buyPrice, hasTradePost } from '../../../../src/sim/economy';
 import { DAY_SECONDS } from '../../../../src/sim/world';
 import type { World } from '../../../../src/sim/world';
@@ -18,9 +18,6 @@ function note(w: World, s: string) {
 
 export function count(w: World, def: BuildingId, any = true): number {
   return w.buildingList.filter((b) => b.def === def && (any ? b.state !== 'ruined' : b.state === 'active')).length;
-}
-function countActive(w: World, defs: BuildingId[]) {
-  return w.buildingList.filter((b) => defs.includes(b.def) && b.state === 'active').length;
 }
 function sitesOpen(w: World) {
   return w.buildingList.filter((b) => b.state === 'planned' || b.state === 'building' || b.upgrade).length;

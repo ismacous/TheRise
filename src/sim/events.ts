@@ -1,7 +1,9 @@
 import { clamp } from '../core/util';
 import { BUILDINGS } from '../data/buildings';
+import { GOODS, type GoodId } from '../data/goods';
+import { RELIEF } from '../data/relief';
 import { SEASONS, type Building, type WeatherKind } from './types';
-import { createVillager } from './villagers';
+import { NUTRITION_PER_DAY, createVillager } from './villagers';
 import type { World } from './world';
 
 // ── Weather ────────────────────────────────────────────────────────────────
@@ -186,10 +188,17 @@ export function updateVillageEvents(world: World, dt: number): void {
     }
   }
 
+  updateReliefConvoy(world, dt);
+
   world.eventCooldown -= dt;
   if (world.eventCooldown > 0) return;
-  if (world.stats.population < 6) {
-    world.eventCooldown = 60;
+  // A village down to a handful of people only gets the events that help it
+  // back on its feet. It used to get none at all, so a village that emptied
+  // never saw the wandering family that could have restarted it.
+  if (world.stats.population < RELIEF.populationFloor) {
+    world.eventCooldown = world.rng.range(120, 240);
+    if (world.rng.next() < 0.65) startWanderingFamily(world, true);
+    else startMerchantVisit(world);
     return;
   }
   world.eventCooldown = world.rng.range(420, 900);
@@ -269,9 +278,9 @@ function startBumperCrop(world: World): void {
   });
 }
 
-function startWanderingFamily(world: World): void {
+function startWanderingFamily(world: World, desperate = false): void {
   const free = world.stats.housingCapacity - world.stats.population;
-  if (free < 3) return;
+  if (free < 3 && !desperate) return;
   const hall = world.buildingList.find((b) => b.def === 'town_hall');
   const ex = hall ? hall.cx : world.startX;
   const ey = hall ? hall.cy : world.startY;
@@ -322,6 +331,45 @@ function startHarshSeason(world: World): void {
     targets: [],
     icon: 'snow',
     tone: 'bad',
+  });
+}
+
+/**
+ * The abbey's convoy: when the larder is all but empty, food arrives — at
+ * most once every couple of days. A famine is a management problem, not a
+ * defeat (DESIGN §1); this gives the player the days they need to put
+ * gatherers back to work, whatever the size of the village.
+ */
+function updateReliefConvoy(world: World, dt: number): void {
+  if (world.reliefCooldown > 0) {
+    world.reliefCooldown -= dt;
+    return;
+  }
+  if (world.stats.foodDays >= RELIEF.convoyFoodDays) return;
+  world.reliefCooldown = RELIEF.convoyCooldown;
+  const mouths = Math.min(world.stats.population, RELIEF.convoyMaxMouths);
+  const nutrition = Math.max(RELIEF.convoyMinFood, mouths * NUTRITION_PER_DAY * RELIEF.convoyDays);
+  const hall = world.buildingList.find((b) => b.def === 'town_hall');
+  const ex = hall ? hall.cx : world.startX;
+  const ey = hall ? hall.cy : world.startY;
+  const brought: string[] = [];
+  for (const [good, share] of Object.entries(RELIEF.convoyGoods)) {
+    const g = good as GoodId;
+    const amount = Math.round((nutrition * (share as number)) / GOODS[g].nutrition);
+    if (amount <= 0) continue;
+    const leftover = world.addToStock(g, amount, ex, ey);
+    if (amount - leftover > 0) brought.push(`${Math.round(amount - leftover)} ${GOODS[g].name.toLowerCase()}`);
+  }
+  world.refreshStockCache();
+  world.pushEvent({
+    kind: 'relief_convoy',
+    title: "Un convoi de l'abbaye",
+    body: `Les moines ont eu vent de la disette : ${brought.join(', ') || 'des vivres'}. Remettez cueilleurs et chasseurs au travail.`,
+    duration: 40,
+    severity: 1,
+    targets: [],
+    icon: 'harvest',
+    tone: 'good',
   });
 }
 
