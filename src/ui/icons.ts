@@ -71,6 +71,7 @@ export type IconName =
   | 'minus'
   | 'check'
   | 'lock'
+  | 'pin'
   | 'dot';
 
 /**
@@ -145,6 +146,7 @@ const SHAPES: Record<IconName, string> = {
   plus: '<path d="M12 5v14M5 12h14"/>',
   minus: '<path d="M5 12h14"/>',
   check: '<path d="M5 12.5l4.5 4.5L19 7"/>',
+  pin: '<path d="M9 3.5h6l-1 5 3 3.5H7l3-3.5z"/><path d="M12 12v8.5"/>',
   lock: '<path d="M6.5 11h11v9h-11z"/><path d="M9 11V8a3 3 0 0 1 6 0v3"/>',
   dot: '<circle cx="12" cy="12" r="5" fill="currentColor"/>',
 };

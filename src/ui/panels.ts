@@ -33,6 +33,8 @@ import {
   TIER_NAMES,
 } from '../sim/economy';
 import { activeObjectives, OBJECTIVES } from '../sim/objectives';
+import { openSlots, priorityOf, reopenSlots, setPriority } from '../sim/staffing';
+import { PRIORITY_LABEL, PRIORITY_ORDER } from '../data/staffing';
 import {
   collectRadius,
   displayName,
@@ -60,7 +62,7 @@ import {
   universities,
   unlockedTier,
 } from '../sim/research';
-import { FOOD_EXODUS_DAYS, fullName } from '../sim/villagers';
+import { FOOD_EXODUS_DAYS, canWork, fullName } from '../sim/villagers';
 import { SEASON_LABEL } from '../sim/types';
 import type { Building, Villager } from '../sim/types';
 import type { GameApi, SheetId } from './api';
@@ -458,7 +460,7 @@ function renderResearch(api: GameApi, body: HTMLElement, refresh: Refresh): void
       el('div', { class: 'card-title' }, [el('span', { text: "Aucune université" })]),
       el('div', {
         class: 'card-desc',
-        text: "Le savoir ne vient pas tout seul. Construisez une université et affectez-y des érudits : chaque érudit accélère l'étude en cours.",
+        text: "Le savoir ne vient pas tout seul. Construisez une université : des érudits s'y installent d'eux-mêmes, et chacun accélère l'étude en cours.",
       }),
     ]);
     const build = el('button', { class: 'btn primary', text: 'Construire une université' });
@@ -482,7 +484,7 @@ function renderResearch(api: GameApi, body: HTMLElement, refresh: Refresh): void
       body.append(
         el('div', {
           class: 'empty-note',
-          text: "Votre université est vide. Touchez-la sur la carte pour y affecter des érudits : l'étude avance trois fois plus vite avec trois d'entre eux.",
+          text: "Votre université est vide. Touchez-la sur la carte pour relever sa priorité ou y affecter des érudits : l'étude avance trois fois plus vite avec trois d'entre eux.",
         }),
       );
     }
@@ -550,7 +552,12 @@ function renderResearch(api: GameApi, body: HTMLElement, refresh: Refresh): void
 
     if (locked) continue;
 
-    const defs = researchOfTier(tier).sort((a, b) => a.cost - b.cost);
+    // Cheapest first, except the study the opening hangs on: the tax register
+    // is the only income there is, and sorting by price put it behind
+    // « Sentiers battus », which a new player bought instead.
+    const defs = researchOfTier(tier).sort(
+      (a, b) => Number(isRecommended(w, b.id)) - Number(isRecommended(w, a.id)) || a.cost - b.cost,
+    );
     // A finished era collapses to a row of names: it is history, and the
     // player still has four more to scroll past.
     if (done === total) {
@@ -604,7 +611,11 @@ function researchCard(api: GameApi, def: ResearchDef, refresh: Refresh): HTMLEle
     el('div', { class: 'card-title' }, [
       branchDot(def.branch),
       el('span', { class: 'grow', text: def.name }),
-      done ? el('span', { class: 'tag ok', text: 'Acquis' }) : el('span', { class: 'tag', text: BRANCH_LABELS[def.branch].name }),
+      done
+        ? el('span', { class: 'tag ok', text: 'Acquis' })
+        : isRecommended(w, def.id)
+          ? el('span', { class: 'tag rec', text: 'Recommandé' })
+          : el('span', { class: 'tag', text: BRANCH_LABELS[def.branch].name }),
     ]),
     el('div', { class: 'card-desc', text: def.desc }),
   );
@@ -661,6 +672,13 @@ function researchCard(api: GameApi, def: ResearchDef, refresh: Refresh): HTMLEle
   });
   card.append(el('div', { class: 'btn-row' }, [go]));
   return card;
+}
+
+/** The studies a new village should fund first, in order. */
+const RECOMMENDED_RESEARCH: ResearchId[] = ['r_taxation'];
+
+function isRecommended(w: GameApi['world'], id: ResearchId): boolean {
+  return RECOMMENDED_RESEARCH.includes(id) && !w.research.completed.has(id);
 }
 
 function describeEffect(e: { kind: string } & Record<string, unknown>): string {
@@ -1260,6 +1278,9 @@ function xLabelsFor(days: number[]): [string, string, string] {
 function deficitHint(w: GameApi['world'], net: number, trend: number): string {
   if (net >= 0) {
     if (w.research.active) return "Les études consomment déjà une partie de ce surplus : gardez-les en file d'attente.";
+    if (!hasUniversity(w)) {
+      return "Pas encore d'étude possible : fondez une université, puis financez « Registre et dîme ».";
+    }
     return "Rien à l'étude en ce moment : lancez une recherche, c'est à ça que sert le trésor.";
   }
   const days = Math.floor(w.treasury / Math.max(1, -net));
@@ -1426,7 +1447,14 @@ function collectIssues(api: GameApi): Issue[] {
   const w = api.world;
   const issues: Issue[] = [];
 
-  if (w.stats.foodDays < 5) {
+  if (w.stats.foodDays < 1 && w.stats.population > 0) {
+    issues.push({
+      icon: 'food',
+      title: 'Famine imminente',
+      detail: `Moins d’un jour de vivres. Bâtissez une hutte de cueilleur ou de chasseur, et passez-la en priorité haute.`,
+      weight: 300,
+    });
+  } else if (w.stats.foodDays < 5) {
     issues.push({
       icon: 'food',
       title: 'Les réserves de nourriture baissent',
@@ -1434,11 +1462,24 @@ function collectIssues(api: GameApi): Issue[] {
       weight: 100,
     });
   }
+  // Counted once here: asking `availableWorkers` per building sorts the
+  // whole village each time.
+  let freeAdults = 0;
+  for (const v of w.villagers) if (v.workId === 0 && v.profession !== 'child' && canWork(v)) freeAdults++;
+  let vacancies = 0;
+  for (const b of w.buildingList) {
+    if (b.state === 'active' && priorityOf(b) !== 'none') vacancies += Math.max(0, openSlots(b) - b.workers.length);
+  }
+
   if (w.stats.housingCapacity <= w.stats.population) {
+    const ruin = w.buildingList.find((b) => b.state === 'ruined' && !b.demolish && housingCapacity(b) > 0);
     issues.push({
       icon: 'home',
       title: 'Plus aucun logement libre',
-      detail: 'Sans lit, pas de naissance ni de nouvel arrivant',
+      detail: ruin
+        ? 'Des cabanes en ruine se relèvent pour quelques rondins : touchez-en une'
+        : 'Sans lit, pas de naissance ni de nouvel arrivant',
+      focus: ruin ? [ruin.cx, ruin.cy] : undefined,
       weight: 80,
     });
   }
@@ -1446,7 +1487,10 @@ function collectIssues(api: GameApi): Issue[] {
     issues.push({
       icon: 'worker',
       title: `${w.stats.idle} villageois sans emploi`,
-      detail: 'Construisez des ateliers ou des camps de récolte',
+      detail:
+        vacancies > 0
+          ? `${vacancies} postes ouverts : ils s’y rendent d’eux-mêmes, par ordre de priorité`
+          : 'Ils bâtissent et transportent. Pour les employer, construisez des ateliers ou des camps',
       weight: 40,
     });
   }
@@ -1477,10 +1521,18 @@ function collectIssues(api: GameApi): Issue[] {
         weight: 30,
       });
     } else if (b.state === 'active' && BUILDINGS[b.def].workers > 0 && b.workers.length === 0) {
+      const prio = priorityOf(b);
       issues.push({
         icon: 'worker',
         title: `${BUILDINGS[b.def].name} sans ouvrier`,
-        detail: 'Aucun villageois disponible',
+        detail:
+          prio === 'none'
+            ? 'Priorité « aucune » : touchez le bâtiment pour la relever, ou affectez à la main'
+            : openSlots(b) === 0
+              ? 'Tous ses postes sont fermés : touchez le bâtiment pour les rouvrir'
+              : freeAdults > 0
+                ? `${freeAdults} villageois libres : ils arrivent d’eux-mêmes`
+                : 'Aucun villageois libre : relevez sa priorité pour prendre des bras ailleurs',
         focus: [b.cx, b.cy],
         weight: 25,
       });
@@ -1729,27 +1781,55 @@ function renderBuilding(api: GameApi, body: HTMLElement, refresh: Refresh): void
   }
 
   // ── Worker slots ────────────────────────────────────────────────────────
-  if (slots > 0 && b.state === 'active') {
+  //
+  // Staffing is automatic: free adults come to open slots on their own, by
+  // priority. The player tunes the priority, assigns somebody by hand (pinned:
+  // never moved by the automaton), or takes a worker off, which closes the
+  // slot until reopened.
+  if (slots > 0 && (b.state === 'active' || b.state === 'burning')) {
     const free = w.availableWorkers(b).length;
+    const prio = priorityOf(b);
+    const open = openSlots(b);
     body.append(
       el('div', { class: 'section-title', text: `Postes — ${b.workers.length}/${slots}` }),
     );
+
+    const tabs = el('div', { class: 'chip-filter prio-row' });
+    for (const p of PRIORITY_ORDER) {
+      const tab = el('button', {
+        class: `tab ${prio === p ? 'active' : ''}`,
+        text: PRIORITY_LABEL[p],
+        'aria-label': `Priorité ${PRIORITY_LABEL[p].toLowerCase()}`,
+      });
+      onTap(tab, () => {
+        setPriority(w, b, p);
+        refresh();
+      });
+      tabs.append(tab);
+    }
+    body.append(el('div', { class: 'prio-label', text: 'Priorité d’embauche' }), tabs);
+
     const grid = el('div', { class: 'slot-grid' });
     for (let i = 0; i < slots; i++) {
       const id = b.workers[i];
       const v = id !== undefined ? w.villagerById.get(id) : undefined;
       if (v) {
+        const pinned = b.pinned?.includes(v.id) ?? false;
         const av = villagerAvatar(v, 'slot-av');
-        const slot = el('button', { class: 'slot filled', title: 'Retirer de ce poste' }, [
-          av,
-          el('span', { class: 'slot-name', text: v.name }),
-        ]);
+        const slot = el(
+          'button',
+          {
+            class: `slot filled ${pinned ? 'pinned' : ''}`,
+            title: pinned ? 'Affecté à la main — toucher pour retirer' : 'Toucher pour retirer et fermer ce poste',
+          },
+          [av, el('span', { class: 'slot-name', text: v.name }), pinned ? icon('pin', 'slot-pin') : null],
+        );
         onTap(slot, () => {
           w.unassignWorker(b.id, v.id);
           refresh();
         });
         grid.append(slot);
-      } else {
+      } else if (i < open) {
         const slot = el('button', { class: `slot empty ${free > 0 ? '' : 'nobody'}` }, [
           el('span', { class: 'slot-av', text: '+' }),
           el('span', { class: 'slot-name', text: free > 0 ? 'Affecter' : 'Personne' }),
@@ -1760,18 +1840,31 @@ function renderBuilding(api: GameApi, body: HTMLElement, refresh: Refresh): void
           refresh();
         });
         grid.append(slot);
+      } else {
+        const slot = el('button', { class: 'slot empty closed', title: 'Poste fermé — toucher pour le rouvrir' }, [
+          el('span', { class: 'slot-av', text: '×' }),
+          el('span', { class: 'slot-name', text: 'Fermé' }),
+        ]);
+        onTap(slot, () => {
+          b.staffCap = Math.min(slots, (b.staffCap ?? slots) + 1);
+          if (b.staffCap >= slots) reopenSlots(b);
+          refresh();
+        });
+        grid.append(slot);
       }
     }
     body.append(grid);
-    body.append(
-      el('div', {
-        class: 'card-desc',
-        text:
-          free > 0
-            ? `${free} villageois disponibles. Le rendement suit le nombre d’ouvriers.`
-            : 'Aucun villageois disponible : libérez un poste ailleurs ou agrandissez le village.',
-      }),
-    );
+    let note: string;
+    if (prio === 'none') {
+      note = 'Priorité « aucune » : personne n’y vient de lui-même. Affectez à la main, ou relevez la priorité.';
+    } else if (b.workers.length < open && free === 0) {
+      note = 'Aucun villageois libre : relevez la priorité pour prendre des bras aux bâtiments moins prioritaires.';
+    } else if (b.workers.length < open) {
+      note = `${free} villageois libres : ils prennent les postes vides d’eux-mêmes en quelques secondes.`;
+    } else {
+      note = 'Les villageois libres occupent les postes ouverts d’eux-mêmes. Toucher un ouvrier le retire et ferme son poste.';
+    }
+    body.append(el('div', { class: 'card-desc', text: note }));
   }
 
   // ── Stats ───────────────────────────────────────────────────────────────
@@ -1806,7 +1899,7 @@ function renderBuilding(api: GameApi, body: HTMLElement, refresh: Refresh): void
         text:
           b.workers.length > 0
             ? `${b.workers.length} porteur(s) font la tournée des ateliers dans ce rayon et ramènent ce qui s'y accumule.`
-            : "Sans porteur, ce dépôt ne fait que stocker. Affectez-y quelqu'un pour qu'il aille chercher les productions alentour.",
+            : "Sans porteur, ce dépôt ne fait que stocker. Relevez sa priorité ou affectez-y quelqu'un pour qu'il aille chercher les productions alentour.",
       }),
     );
   }

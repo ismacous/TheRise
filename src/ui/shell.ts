@@ -369,7 +369,32 @@ export class UiShell {
   }
 
   private updateObjective(): void {
-    const [next] = activeObjectives(this.api.world);
+    const w = this.api.world;
+    // Under a day of food the objective gives way to an alarm in the same
+    // spot: a quiet amber number on the top bar was all a player whose
+    // village was about to starve ever saw.
+    const famine = w.stats.foodDays < 1 && w.stats.population > 0;
+    this.objectiveChip.classList.toggle('alert', famine && !this.api.placementId);
+    if (famine && !this.api.placementId) {
+      const key = `famine:${w.stats.foodDays.toFixed(1)}`;
+      if (this.objectiveChip.dataset.v !== key) {
+        this.objectiveChip.dataset.v = key;
+        clear(this.objectiveChip);
+        this.objectiveChip.append(
+          icon('warn', 'ic'),
+          el('div', { class: 'objective-body' }, [
+            el('div', { class: 'objective-title', text: `Famine : ${w.stats.foodDays.toFixed(1)} jour de vivres` }),
+            el('div', {
+              class: 'objective-sub',
+              text: 'Cueilleurs et chasseurs en priorité haute — touchez pour le détail',
+            }),
+          ]),
+        );
+      }
+      this.objectiveChip.style.display = 'flex';
+      return;
+    }
+    const [next] = activeObjectives(w);
     if (!next || this.api.placementId) {
       this.objectiveChip.style.display = 'none';
       return;
