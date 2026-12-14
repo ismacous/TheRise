@@ -27,6 +27,7 @@ describe.skipIf(!SLOW)('three years of a reasonable player', () => {
       const steps = Math.round((DAYS * DAY_SECONDS) / 0.1);
       let minPop = Infinity;
       let decideTimer = 0;
+      const t0 = performance.now();
       for (let i = 0; i < steps; i++) {
         sim.tick(0.1);
         decideTimer -= 0.1;
@@ -34,6 +35,10 @@ describe.skipIf(!SLOW)('three years of a reasonable player', () => {
           decideTimer = 10;
           decide(sim);
           minPop = Math.min(minPop, w.villagers.length);
+        }
+        if (i % 36000 === 0) {
+          const ms = (performance.now() - t0) / Math.max(1, i);
+          console.log(`${seed} day ${w.time.day}: population ${w.villagers.length}, ${ms.toFixed(2)} ms/tick`);
         }
       }
       computeStats(w);
