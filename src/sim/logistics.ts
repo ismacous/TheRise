@@ -2,6 +2,7 @@ import { BUILDINGS } from '../data/buildings';
 import { GOODS, type GoodId } from '../data/goods';
 import { collectRadius, storageCapacity } from './levels';
 import { currentInputs, currentOutputs } from './recipes';
+import { countSiteCrews } from './supply';
 import type { HaulJob } from './types';
 import type { World } from './world';
 
@@ -206,6 +207,7 @@ export function rebuildHaulJobs(world: World): void {
       b.state === 'building' ||
       b.upgrade !== null,
   );
+  countSiteCrews(world);
 }
 
 function countInFlight(jobs: HaulJob[], toId: number, good: GoodId): number {

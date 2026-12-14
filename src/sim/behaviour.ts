@@ -19,7 +19,7 @@ import {
   yieldFromNode,
 } from './villagers';
 import { hasAllMaterials as siteHasAllMaterials, siteWork } from './build';
-import { siteErrand, siteStocked, workshopErrand } from './supply';
+import { noteSiteCarrier, siteErrand, siteStocked, workshopErrand } from './supply';
 import { outputMultiplier } from './levels';
 import { recordOutput } from './output';
 import { activeRecipe } from './recipes';
@@ -101,6 +101,8 @@ function abandonTask(world: World, v: Villager): void {
     const b = world.buildings.get(target);
     if (b) b.stall = 'Accès bloqué';
   }
+  // Remember the node, or the next search hands the same one straight back.
+  if (v.task.kind === 'harvest' && v.task.nodeId) v.failedNodeId = v.task.nodeId;
   dropCarried(world, v);
   releaseNode(world, v);
   releaseJob(world, v);
@@ -218,29 +220,41 @@ function pickTask(world: World, v: Villager): void {
  */
 function findSiteJob(world: World, v: Villager): VillagerTask | null {
   if (world.constructionSites.length === 0) return null;
-  const candidates: Array<{ b: Building; d: number }> = [];
+  // Only a handful are worth considering: the nearest few. Walking the whole
+  // list asking every depot about every material would cost a scan of the
+  // village per idle builder per second. They are picked out, not sorted.
+  const near = nearestSites;
+  near.length = 0;
   for (const b of world.constructionSites) {
     const isUpgrade = b.state === 'active' && b.upgrade !== null;
     const isDemolition = b.demolish !== null;
     if (!isUpgrade && !isDemolition && b.state !== 'planned' && b.state !== 'building') continue;
-    const builders = countBuildersOn(world, b.id);
+    // Counted once per board rebuild, not by walking the village per site.
+    const builders = world.siteBuilders.get(b.id) ?? 0;
     if (builders >= 4) continue;
-    candidates.push({ b, d: (b.cx - v.x) ** 2 + (b.cy - v.y) ** 2 + builders * 400 });
+    const d = (b.cx - v.x) ** 2 + (b.cy - v.y) ** 2 + builders * 400;
+    if (near.length === NEAREST_SITES && d >= near[near.length - 1].d) continue;
+    let i = near.length < NEAREST_SITES ? near.length : near.length - 1;
+    if (near.length < NEAREST_SITES) near.push({ b, d });
+    // Ties keep list order, as the stable sort this replaces did.
+    while (i > 0 && near[i - 1].d > d) {
+      near[i] = near[i - 1];
+      i--;
+    }
+    near[i] = { b, d };
   }
-  if (candidates.length === 0) return null;
-  candidates.sort((a, b) => a.d - b.d);
 
-  // Only a handful are worth considering: the nearest few. Walking the whole
-  // list asking every depot about every material would cost a scan of the
-  // village per idle builder per second.
-  const limit = Math.min(candidates.length, 6);
-  for (let i = 0; i < limit; i++) {
-    const b = candidates[i].b;
+  for (let i = 0; i < near.length; i++) {
+    const b = near[i].b;
     if (b.demolish || (b.state === 'active' && b.upgrade) || siteStocked(b)) {
+      world.siteBuilders.set(b.id, (world.siteBuilders.get(b.id) ?? 0) + 1);
+      near.length = 0;
       return { kind: 'build', targetId: b.id, phase: 0 };
     }
     const errand = siteErrand(world, b, v);
     if (errand) {
+      noteSiteCarrier(world, b.id, errand.good);
+      near.length = 0;
       return {
         kind: 'haul',
         fromId: errand.from.id,
@@ -251,14 +265,12 @@ function findSiteJob(world: World, v: Villager): VillagerTask | null {
       };
     }
   }
+  near.length = 0;
   return null;
 }
 
-function countBuildersOn(world: World, id: number): number {
-  let n = 0;
-  for (const v of world.villagers) if (v.task.kind === 'build' && v.task.targetId === id) n++;
-  return n;
-}
+const NEAREST_SITES = 6;
+const nearestSites: Array<{ b: Building; d: number }> = [];
 
 export function hasAllMaterials(_world: World, b: Building): boolean {
   return siteHasAllMaterials(b);

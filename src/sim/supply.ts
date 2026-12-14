@@ -221,11 +221,39 @@ export function siteErrand(world: World, site: Building, v: Villager): Errand | 
 
 /** Builders already on the road with this material for this site. */
 function builderCarriersFor(world: World, site: Building, good: GoodId): number {
-  let n = 0;
-  for (const v of world.villagers) {
-    if (v.task.kind === 'haul' && v.task.toId === site.id && v.task.good === good) n++;
+  return world.siteCarriers.get(site.id)?.[good] ?? 0;
+}
+
+/** Records a builder sent off with `good` for a site, until the next recount. */
+export function noteSiteCarrier(world: World, siteId: number, good: GoodId): void {
+  let row = world.siteCarriers.get(siteId);
+  if (!row) {
+    row = {};
+    world.siteCarriers.set(siteId, row);
   }
-  return n;
+  row[good] = (row[good] ?? 0) + 1;
+}
+
+/**
+ * Counts, in one walk of the village, who is building each site and who is
+ * carrying what to it. Called with every rebuild of the job board; between
+ * two rebuilds the counts are only ever bumped as tasks are handed out, so
+ * at worst a site looks a little busier than it is for a second.
+ */
+export function countSiteCrews(world: World): void {
+  world.siteBuilders.clear();
+  world.siteCarriers.clear();
+  if (world.constructionSites.length === 0) return;
+  const sites = new Set<number>();
+  for (const b of world.constructionSites) sites.add(b.id);
+  for (const v of world.villagers) {
+    const t = v.task;
+    if (t.kind === 'build' && t.targetId) {
+      world.siteBuilders.set(t.targetId, (world.siteBuilders.get(t.targetId) ?? 0) + 1);
+    } else if (t.kind === 'haul' && t.toId && t.good && sites.has(t.toId)) {
+      noteSiteCarrier(world, t.toId, t.good);
+    }
+  }
 }
 
 /** True once every material a site needs is on the plot. */

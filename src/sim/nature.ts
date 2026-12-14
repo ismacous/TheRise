@@ -1,16 +1,52 @@
 import { clamp } from '../core/util';
 import { BUILDINGS } from '../data/buildings';
+import { canCloseSafely } from './connectivity';
 import { TERRAIN, type ResourceNode } from './types';
 import type { World } from './world';
 
 let nextNaturalId = 1_000_000;
 
+/**
+ * The growth pass visits one slice of the map's nodes per tick, each with ten
+ * ticks' worth of growth. Walking all twenty thousand trees every tick to find
+ * the few dozen saplings was a fifth of a small village's tick.
+ */
+const NATURE_SLICES = 10;
+const natureCursor = new WeakMap<World, Iterator<ResourceNode>>();
+
+/**
+ * The next slice of nodes due for growth. The walk wraps around without a
+ * pause, so every node is visited once every `NATURE_SLICES` ticks on average
+ * and receives exactly the growth it would have had tick by tick.
+ */
+function* natureSlice(world: World): Generator<ResourceNode> {
+  let left = Math.ceil(world.nodes.size / NATURE_SLICES);
+  let it = natureCursor.get(world);
+  let wrapped = false;
+  while (left > 0) {
+    if (!it) {
+      it = world.nodes.values();
+      natureCursor.set(world, it);
+    }
+    const next = it.next();
+    if (next.done) {
+      it = undefined;
+      if (wrapped) return;
+      wrapped = true;
+      continue;
+    }
+    left--;
+    yield next.value;
+  }
+}
+
 /** Trees, bushes and herds. Everything that regrows on its own. */
-export function updateNature(world: World, dt: number): void {
+export function updateNature(world: World, tickDt: number): void {
   const growth = world.growthFactor();
 
   // Saplings become harvestable trees.
-  for (const n of world.nodes.values()) {
+  const dt = tickDt * NATURE_SLICES;
+  for (const n of natureSlice(world)) {
     if (n.kind === 'tree' && n.growth < 1) {
       n.growth = Math.min(1, n.growth + dt * 0.006 * growth);
     } else if (n.kind === 'berry_bush' && n.amount < n.maxAmount) {
@@ -18,8 +54,8 @@ export function updateNature(world: World, dt: number): void {
     }
   }
 
-  updateForesters(world, dt, growth);
-  updateHerds(world, dt);
+  updateForesters(world, tickDt, growth);
+  updateHerds(world, tickDt);
 }
 
 function updateForesters(world: World, dt: number, growth: number): void {
@@ -41,6 +77,16 @@ function updateForesters(world: World, dt: number, growth: number): void {
   }
 }
 
+/** Free tiles a sapling leaves around any building and any doorway. */
+const PLANT_CLEARANCE = 2;
+/**
+ * Most blocked tiles allowed among the 24 around a sapling: a planted wood
+ * stays one you can walk through.
+ */
+const PLANT_MAX_CROWD = 10;
+/** Wear above which a patch of grass counts as somebody's daily route. */
+const PLANT_MAX_WEAR = 0.2;
+
 function plantSapling(world: World, cx: number, cy: number, radius: number): void {
   for (let attempt = 0; attempt < 14; attempt++) {
     const a = world.rng.range(0, Math.PI * 2);
@@ -53,6 +99,7 @@ function plantSapling(world: World, cx: number, cy: number, radius: number): voi
     if (t === TERRAIN.WATER || t === TERRAIN.ROCK || t === TERRAIN.SAND) continue;
     if (world.map.occupancy[i] !== -1 || world.map.blocker[i] !== -1) continue;
     if (world.map.road[i] !== 0) continue;
+    if (!canPlantAt(world, x, y)) continue;
     const node: ResourceNode = {
       id: nextNaturalId++,
       kind: 'tree',
@@ -68,6 +115,47 @@ function plantSapling(world: World, cx: number, cy: number, radius: number): voi
     world.addNode(node);
     return;
   }
+}
+
+/**
+ * The forester's rules. Three huts used to plant seven hundred trees in a day
+ * and a half, a third of them against a wall: storehouses ended up in sealed
+ * clearings and their porters walled in with them.
+ */
+function canPlantAt(world: World, x: number, y: number): boolean {
+  const map = world.map;
+  // Nobody's daily route, even before it has worn into a trail.
+  if (world.desirePaths.wearAt(map.idx(x, y)) >= PLANT_MAX_WEAR) return false;
+  // Never close a passage: every open neighbour must still reach the others.
+  if (!canCloseSafely(map, x, y)) return false;
+  // Keep clear of buildings and their doors, and do not thicken a wood past
+  // the point where people can no longer get through it.
+  const reach = PLANT_CLEARANCE + 1;
+  let crowd = 0;
+  let seen = -1;
+  for (let j = -reach; j <= reach; j++) {
+    for (let i = -reach; i <= reach; i++) {
+      const tx = x + i;
+      const ty = y + j;
+      if (!map.inBounds(tx, ty)) continue;
+      const k = map.idx(tx, ty);
+      const near = Math.max(Math.abs(i), Math.abs(j));
+      if (near <= 2 && (i !== 0 || j !== 0) && !map.walkable(tx, ty)) crowd++;
+      const occ = map.occupancy[k];
+      if (occ === -1) continue;
+      if (near <= PLANT_CLEARANCE) return false;
+      // One tile further out: the building is fine, but its door may not be.
+      if (occ === seen) continue;
+      seen = occ;
+      const b = world.buildings.get(occ);
+      if (!b) continue;
+      const door = world.entranceOf(b);
+      const ddx = Math.abs(Math.floor(door.x) - x);
+      const ddy = Math.abs(Math.floor(door.y) - y);
+      if (Math.max(ddx, ddy) <= PLANT_CLEARANCE) return false;
+    }
+  }
+  return crowd <= PLANT_MAX_CROWD;
 }
 
 function updateHerds(world: World, dt: number): void {
@@ -86,8 +174,11 @@ function updateHerds(world: World, dt: number): void {
     const nx = a.x + (a.vx ?? 0) * dt;
     const ny = a.y + (a.vy ?? 0) * dt;
     if (world.map.walkable(Math.floor(nx), Math.floor(ny))) {
+      const ox = a.x;
+      const oy = a.y;
       a.x = nx;
       a.y = ny;
+      world.nodeGrid.move(a, ox, oy);
     } else {
       a.vx = -(a.vx ?? 0);
       a.vy = -(a.vy ?? 0);

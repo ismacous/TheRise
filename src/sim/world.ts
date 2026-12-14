@@ -4,6 +4,7 @@ import { clamp, clamp01, smoothstep } from '../core/util';
 import { BUILDINGS, type BuildingId, type NodeKind } from '../data/buildings';
 import { ALL_GOOD_IDS, GOODS, type GoodId } from '../data/goods';
 import { generateWorld, type WorldGenOptions } from './worldgen';
+import { Connectivity } from './connectivity';
 import { PathFinder } from './pathfinding';
 import { SpatialGrid } from './spatial';
 import { computeModifiers, type Modifiers } from './modifiers';
@@ -70,6 +71,8 @@ export class World {
   readonly rng: Rng;
   readonly map: TileMap;
   readonly pathfinder: PathFinder;
+  /** Which tiles can reach which on foot; kept in step by addNode/killNode. */
+  readonly connectivity: Connectivity;
   readonly emitter = new Emitter<WorldEvents>();
 
   nodes = new Map<number, ResourceNode>();
@@ -85,6 +88,14 @@ export class World {
   haulJobs: HaulJob[] = [];
   /** Refreshed with the haul board; saves scanning every building per villager. */
   constructionSites: Building[] = [];
+  /**
+   * Builders working each site and builders carrying each material to it,
+   * counted once per board rebuild and bumped as tasks are handed out.
+   * Counting them per site for every idle villager made a tick cost sites ×
+   * villagers. Not saved: rebuilt within a second of loading.
+   */
+  siteBuilders = new Map<number, number>();
+  siteCarriers = new Map<number, Partial<Record<GoodId, number>>>();
   /**
    * Every active global store, refreshed with the stock cache. Builders and
    * deposits ask for "the nearest depot" constantly, and a depot list is a
@@ -217,7 +228,8 @@ export class World {
     const gen = generateWorld(genOpts);
     this.map = gen.map;
     this.rng = new Rng(typeof genOpts.seed === 'undefined' ? 'the-rise' : genOpts.seed);
-    this.pathfinder = new PathFinder(this.map);
+    this.connectivity = new Connectivity(this.map);
+    this.pathfinder = new PathFinder(this.map, this.connectivity);
     this.startX = gen.startX;
     this.startY = gen.startY;
 
@@ -330,8 +342,12 @@ export class World {
     if (def.category === 'farming' && this.averageFertility(x, y, w, h) < 0.25) {
       return { ok: false, reason: 'Terre trop pauvre' };
     }
-    if (!this.hasAccess(x, y, w, h)) {
+    const access = this.accessOf(x, y, w, h);
+    if (access === 'none') {
       return { ok: false, reason: 'Aucun accès : laissez un passage' };
+    }
+    if (access === 'cut') {
+      return { ok: false, reason: "Aucun accès depuis l'hôtel de ville" };
     }
     return { ok: true, reason: '' };
   }
@@ -783,6 +799,7 @@ export class World {
     const k = this.map.idx(Math.floor(n.x), Math.floor(n.y));
     if (this.map.inBounds(Math.floor(n.x), Math.floor(n.y)) && this.map.blocker[k] === id) {
       this.map.blocker[k] = -1;
+      this.connectivity.opened(k);
     }
     this.nodes.delete(id);
     // Drop it from the spatial index too, or searches keep tripping over
@@ -796,7 +813,11 @@ export class World {
     if (node.kind === 'tree' || node.kind === 'stone_rock') {
       const x = Math.floor(node.x);
       const y = Math.floor(node.y);
-      if (this.map.inBounds(x, y)) this.map.blocker[this.map.idx(x, y)] = node.id;
+      if (this.map.inBounds(x, y)) {
+        const k = this.map.idx(x, y);
+        this.map.blocker[k] = node.id;
+        this.connectivity.closed(k);
+      }
     }
     this.nodeGrid.insert(node);
   }
@@ -1041,15 +1062,44 @@ export class World {
     return { x: b.cx, y: b.cy };
   }
 
-  /** True when at least one walkable tile touches the footprint. */
+  /**
+   * True when a walkable tile touching the footprint leads to the town hall.
+   *
+   * One open tile beside the plot used to be enough, and a storehouse raised
+   * in a clearing ringed by trees was accepted, then never reached by a single
+   * builder or carrier.
+   */
   hasAccess(x: number, y: number, w: number, h: number): boolean {
+    return this.accessOf(x, y, w, h) === 'ok';
+  }
+
+  /** 'none': nothing open around the plot; 'cut': open, but walled off. */
+  private accessOf(x: number, y: number, w: number, h: number): 'ok' | 'none' | 'cut' {
+    const hub = this.hubComponent();
+    let open = false;
+    const conn = this.connectivity;
+    const check = (i: number, j: number): boolean => {
+      if (!this.map.walkable(i, j)) return false;
+      open = true;
+      return hub === 0 || conn.componentAt(i, j) === hub;
+    };
     for (let i = x - 1; i <= x + w; i++) {
-      if (this.map.walkable(i, y - 1) || this.map.walkable(i, y + h)) return true;
+      if (check(i, y - 1) || check(i, y + h)) return 'ok';
     }
-    for (let j = y - 1; j <= y + h; j++) {
-      if (this.map.walkable(x - 1, j) || this.map.walkable(x + w, j)) return true;
+    for (let j = y; j < y + h; j++) {
+      if (check(x - 1, j) || check(x + w, j)) return 'ok';
     }
-    return false;
+    return open ? 'cut' : 'none';
+  }
+
+  /** Component of the town hall's door, or 0 when there is no hall to reach. */
+  hubComponent(): number {
+    for (const b of this.buildingList) {
+      if (b.def !== 'town_hall' || b.state === 'ruined') continue;
+      const e = this.entranceOf(b);
+      return this.connectivity.componentAt(Math.floor(e.x), Math.floor(e.y));
+    }
+    return 0;
   }
 
   seasonIndex(): number {
