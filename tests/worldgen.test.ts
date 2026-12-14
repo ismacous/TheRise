@@ -75,3 +75,55 @@ describe('worldgen shape', () => {
     }
   }, 60000);
 });
+
+/**
+ * A save only stores what changed since the valley was generated: the terrain
+ * and the nodes are regenerated from the seed on load, and the saved diff is
+ * applied by node id. If the generator changes, every saved village lands on
+ * a different valley — buildings on new relief, "felled" ids applied to other
+ * trees. It already happened twice unnoticed (`849872b`, `00a8b13`).
+ *
+ * So the generator's output is pinned here. If this test fails because you
+ * meant to change the valley, bump `SAVE_VERSION` in `src/sim/save.ts` and
+ * write a migration that keeps old villages on the valley they were built on
+ * (or start saving the terrain), then update the fingerprints.
+ */
+describe('worldgen fingerprint', () => {
+  // What `src/main.ts` passes for a new valley.
+  const GAME_GEN = { width: 208, height: 208, forestDensity: 0.62, waterAmount: 0.55, relief: 0.5 };
+
+  function fingerprint(seed: string): string {
+    const { map, nodes, startX, startY } = generateWorld({ ...GAME_GEN, seed });
+    let h = 0x811c9dc5;
+    const eat = (bytes: Uint8Array): void => {
+      for (let i = 0; i < bytes.length; i++) {
+        h ^= bytes[i];
+        h = Math.imul(h, 16777619);
+      }
+    };
+    const bytesOf = (a: ArrayBufferView): Uint8Array => new Uint8Array(a.buffer, a.byteOffset, a.byteLength);
+    eat(bytesOf(map.elevation));
+    eat(bytesOf(map.terrain));
+    eat(bytesOf(map.fertility));
+    eat(bytesOf(map.blocker));
+    const kinds = new Map<string, number>();
+    const row = new Float64Array(8);
+    for (const n of nodes) {
+      if (!kinds.has(n.kind)) kinds.set(n.kind, kinds.size);
+      row.set([n.id, kinds.get(n.kind)!, n.x, n.y, n.amount, n.maxAmount, n.variant, n.growth]);
+      eat(bytesOf(row));
+    }
+    eat(new TextEncoder().encode([...kinds.keys()].join(',')));
+    eat(bytesOf(new Float64Array([startX, startY, nodes.length])));
+    return (h >>> 0).toString(16).padStart(8, '0');
+  }
+
+  it('regenerates the same valley from the same seed', () => {
+    const prints = Object.fromEntries(['vallee-1', 'the-rise', 'save-test'].map((s) => [s, fingerprint(s)]));
+    expect(prints).toEqual({
+      'vallee-1': 'a4574ee6',
+      'the-rise': 'ea130260',
+      'save-test': '3dde90e5',
+    });
+  }, 60000);
+});
