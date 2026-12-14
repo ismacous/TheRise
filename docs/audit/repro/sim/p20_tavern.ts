@@ -1,0 +1,15 @@
+import { createNewGame } from '../../../../src/sim/simulation';
+import { findSpot } from './common';
+const sim = createNewGame({ seed: 'opening' });
+const w = sim.world;
+const def = (await import('../../../../src/data/buildings')).BUILDINGS.tavern;
+if (def.requires) w.research.completed.add(def.requires);
+w.treasury = 1000;
+const hall = w.buildingList.find(b => b.def === 'town_hall')!;
+const s = findSpot(w, 'tavern', hall.cx + 10, hall.cy, 2)!;
+const t = w.place('tavern', s[0], s[1], 0, true)!;
+w.assignWorker(t.id); w.assignWorker(t.id);
+w.addToStock('ale', 80); w.refreshStockCache();
+const g0 = w.history.total.tavern;
+for (let i = 0; i < 6000; i++) sim.tick(0.1);
+console.log('after 10 min: ale in depots', w.stockOf('ale'), '; ale in tavern', t.inv.ale ?? 0, '; tavern stall', t.stall, '; tavern income', w.history.total.tavern - g0);

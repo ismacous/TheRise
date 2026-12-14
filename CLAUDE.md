@@ -3,6 +3,13 @@
 Jeu de gestion médiéval pour Android. Lisez `docs/DESIGN.md` avant de toucher
 à l'équilibrage : les intentions y sont écrites, pas seulement les chiffres.
 
+**Reprise du projet (décembre 2026) :** un audit complet est dans
+`docs/AUDIT.md`. Il contient les constats classés par gravité, le plan de
+reprise en lots (section 7) et la mise en place sur PC et S25 (section 8).
+Les détails sont dans `docs/audit/detail/` et les scripts de reproduction
+dans `docs/audit/repro/`. Suivez les lots dans l'ordre et transformez chaque
+script de reproduction en test avant de corriger.
+
 ## Règles d'architecture
 
 1. **`src/sim/` ne dépend jamais de `src/render/` ni de `three`.** La

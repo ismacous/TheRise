@@ -1,0 +1,20 @@
+import { createNewGame, computeStats, type Simulation } from '../../../../src/sim/simulation';
+import { serialize, deserialize } from '../../../../src/sim/save';
+import { DAY_SECONDS } from '../../../../src/sim/world';
+import { decide } from './bot';
+const seed = process.argv[2] ?? 'vallee-1';
+const days = Number(process.argv[3] ?? 5);
+const after = Number(process.argv[4] ?? 2);
+function play(sim: Simulation, d: number) { let dec = 0; for (let i = 0; i < (d * DAY_SECONDS) / 0.1; i++) { sim.tick(0.1); if ((dec -= 0.1) <= 0) { dec = 10; decide(sim); } } }
+const a = createNewGame({ seed });
+play(a, days);
+const snap = (s: Simulation) => { const w = s.world; computeStats(w); const tasks: Record<string, number> = {}; for (const v of w.villagers) tasks[v.task.kind] = (tasks[v.task.kind] ?? 0) + 1; return { day: +(w.time.elapsed / DAY_SECONDS).toFixed(2), pop: w.stats.population, food: Math.round(w.totalFood()), gold: Math.round(w.treasury), happy: +w.stats.happiness.toFixed(1), tier: w.stats.tier, b: w.buildingList.length, used: Math.round(w.stockUsed), carrying: w.villagers.filter((v) => v.carrying).length, claimedNodes: [...w.nodes.values()].filter((n) => n.claimedBy).length, haulJobs: w.haulJobs.length, rngProbe: w.rng.next(), tasks }; };
+const data = JSON.parse(JSON.stringify(serialize(a, { seed })));
+const b = deserialize(data);
+const sa = snap(a), sb = snap(b);
+console.log('fork  A', JSON.stringify(sa));
+console.log('fork  B', JSON.stringify(sb));
+play(a, after); play(b, after);
+console.log(`+${after}d A`, JSON.stringify(snap(a)));
+console.log(`+${after}d B`, JSON.stringify(snap(b)));
+console.log('tier notified A', (a as any).lastTierNotified, 'B', (b as any).lastTierNotified);

@@ -12,3 +12,6 @@ android/app/release/
 *.aab
 .vite/
 coverage/
+
+# Sorties des scripts de reproduction de docs/audit/repro
+audit-out/

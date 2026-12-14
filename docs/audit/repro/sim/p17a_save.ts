@@ -1,0 +1,17 @@
+import { createNewGame } from '../../../../src/sim/simulation';
+import { serialize } from '../../../../src/sim/save';
+import { findSpot } from './common';
+import { writeFileSync } from 'fs';
+const sim = createNewGame({ seed: 'opening' });
+const w = sim.world;
+for (const r of ['r_forestry']) w.research.completed.add(r as any);
+const hall = w.buildingList.find(b => b.def === 'town_hall')!;
+let s = findSpot(w, 'woodcutter_camp', hall.cx + 14, hall.cy, 2)!;
+const camp = w.place('woodcutter_camp', s[0], s[1], 0, true)!;
+s = findSpot(w, 'forester_hut', camp.cx + 3, camp.cy + 3, 1)!;
+const f = w.place('forester_hut', s[0], s[1], 0, true)!;
+w.assignWorker(f.id); w.assignWorker(f.id);
+for (let i = 0; i < 600; i++) sim.tick(0.1);
+const ids = [...w.nodes.keys()].filter(id => id >= 1_000_000);
+console.log('natural nodes before save:', ids.length, 'ids', Math.min(...ids), '..', Math.max(...ids));
+writeFileSync('audit-out/sim/out/save.json', JSON.stringify(serialize(sim, { seed: 'opening' })));
