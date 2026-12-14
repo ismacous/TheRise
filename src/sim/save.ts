@@ -303,6 +303,8 @@ export function deserialize(raw: unknown): Simulation {
   }
   w.animals = [...w.nodes.values()].filter((n) => n.kind === 'wild_animal');
   w.rebuildNodeGrid();
+  // Blockers were written straight into the map above.
+  w.connectivity.invalidate();
   w.nodeChanges.length = 0;
 
   // ── Roads ───────────────────────────────────────────────────────────────

@@ -147,6 +147,9 @@ export function moveTowards(
       const p = world.pathfinder.find(v.x, v.y, tx, ty, 1.5);
       v.path = p && p.length > 0 ? p : null;
       v.pathIndex = 0;
+      // No way there at all: say so now rather than after twelve seconds of
+      // walking into a wall. Every task already knows how to give up.
+      if (!p && world.pathfinder.lastUnreachable) v.stuckTimer = STUCK_LIMIT + 1;
     } else {
       // No search slot this tick: keep walking straight and try again shortly.
       v.pathCooldown = 0.05 + world.rng.next() * 0.1;
@@ -230,13 +233,24 @@ export function depositIntoBuilding(world: World, b: Building, good: GoodId, amo
 
 // ── Node selection ─────────────────────────────────────────────────────────
 
+/** Candidates gathered by `findHarvestNode`, reused between calls. */
+const harvestCandidates: Array<{ n: ResourceNode; score: number }> = [];
+
+/**
+ * The nearest node this worker can actually get to.
+ *
+ * Nodes are ranked as before, then checked in order: a node with nowhere to
+ * stand (a shoal in the middle of a lake) or whose standing spot lies in
+ * another component than the worker (a tree beyond a wall of saplings) is
+ * passed over, and so is the node this worker last gave up on.
+ */
 export function findHarvestNode(world: World, b: Building, v: Villager): ResourceNode | null {
   const def = BUILDINGS[b.def];
   if (!def.gather) return null;
   const kinds = def.gather.nodes;
   const radius = gatherRadius(b);
-  let best: ResourceNode | null = null;
-  let bestScore = Infinity;
+  const list = harvestCandidates;
+  list.length = 0;
   world.nodeGrid.query(b.cx, b.cy, radius, (n) => {
     if (!n.alive || n.amount <= 0) return;
     if (!kinds.includes(n.kind)) return;
@@ -254,12 +268,94 @@ export function findHarvestNode(world: World, b: Building, v: Villager): Resourc
     const dxv = n.x - v.x;
     const dyv = n.y - v.y;
     const score = dxv * dxv + dyv * dyv + (dxb * dxb + dyb * dyb) * 0.25;
-    if (score < bestScore) {
-      bestScore = score;
-      best = n;
-    }
+    list.push({ n, score });
   });
-  return best;
+  if (list.length === 0) return null;
+  list.sort((a, c) => a.score - c.score || a.n.id - c.n.id);
+
+  const conn = world.connectivity;
+  let comp = conn.componentAt(Math.floor(v.x), Math.floor(v.y));
+  if (comp === 0) {
+    const e = world.entranceOf(b);
+    comp = conn.componentAt(Math.floor(e.x), Math.floor(e.y));
+  }
+  for (const { n } of list) {
+    if (n.id === v.failedNodeId) continue;
+    const tile = standTile(world, n);
+    if (tile < 0) continue;
+    if (comp !== 0 && conn.componentOf(tile) !== comp) continue;
+    list.length = 0;
+    return n;
+  }
+  list.length = 0;
+  return null;
+}
+
+/**
+ * How far from the bank a fisherman can work a shoal. Two thirds of the
+ * shoals lie more than three tiles out; past this reach they are left alone.
+ */
+export const FISHING_REACH = 6;
+/** How far around a tree or a rock a woodcutter looks for footing. */
+const STAND_REACH = 3;
+
+interface StandSpot {
+  tile: number;
+  /** `Connectivity.version` when found; a relabel may change the best spot. */
+  version: number;
+  /** For "nowhere": `Connectivity.openings` when looked, since a felled tree may open one. */
+  openings: number;
+}
+const standSpots = new WeakMap<ResourceNode, StandSpot>();
+
+/**
+ * The tile a worker stands on to harvest a node, or -1 when there is none.
+ * Worked out once per node and kept while it stays valid: the fisherman asks
+ * every tick of his walk.
+ *
+ * A shoal is fished from the bank, so its spot is the nearest open land
+ * within `FISHING_REACH`, preferring land that leads to the town hall over a
+ * closer islet nobody can reach.
+ */
+export function standTile(world: World, n: ResourceNode): number {
+  const map = world.map;
+  const nx = Math.floor(n.x);
+  const ny = Math.floor(n.y);
+  if (map.walkable(nx, ny)) return map.idx(nx, ny);
+  const conn = world.connectivity;
+  const cached = standSpots.get(n);
+  if (cached) {
+    if (cached.tile >= 0) {
+      if (cached.version === conn.version && map.walkable(cached.tile % map.width, (cached.tile / map.width) | 0)) {
+        return cached.tile;
+      }
+    } else if (cached.version === conn.version && cached.openings === conn.openings) {
+      return -1;
+    }
+  }
+  const reach = n.kind === 'fish_shoal' ? FISHING_REACH : STAND_REACH;
+  const hub = world.hubComponent();
+  let first = -1;
+  let found = -1;
+  for (let r = 1; r <= reach && found < 0; r++) {
+    for (let j = -r; j <= r && found < 0; j++) {
+      for (let i = -r; i <= r; i++) {
+        if (Math.abs(i) !== r && Math.abs(j) !== r) continue;
+        const x = nx + i;
+        const y = ny + j;
+        if (!map.walkable(x, y)) continue;
+        const k = map.idx(x, y);
+        if (first < 0) first = k;
+        if (hub === 0 || conn.componentOf(k) === hub) {
+          found = k;
+          break;
+        }
+      }
+    }
+  }
+  const tile = found >= 0 ? found : first;
+  standSpots.set(n, { tile, version: conn.version, openings: conn.openings });
+  return tile;
 }
 
 /** Where a worker must stand to harvest a node (fish and trees block tiles). */
@@ -267,15 +363,9 @@ export function harvestStandPoint(world: World, n: ResourceNode): { x: number; y
   const nx = Math.floor(n.x);
   const ny = Math.floor(n.y);
   if (world.map.walkable(nx, ny)) return { x: n.x + 0.5, y: n.y + 0.5 };
-  for (let r = 1; r <= 3; r++) {
-    for (let j = -r; j <= r; j++) {
-      for (let i = -r; i <= r; i++) {
-        if (Math.abs(i) !== r && Math.abs(j) !== r) continue;
-        if (world.map.walkable(nx + i, ny + j)) return { x: nx + i + 0.5, y: ny + j + 0.5 };
-      }
-    }
-  }
-  return { x: n.x, y: n.y };
+  const tile = standTile(world, n);
+  if (tile < 0) return { x: n.x, y: n.y };
+  return { x: (tile % world.map.width) + 0.5, y: Math.floor(tile / world.map.width) + 0.5 };
 }
 
 export function yieldFromNode(world: World, b: Building, n: ResourceNode): { good: GoodId; amount: number } {
@@ -318,9 +408,13 @@ export function wanderTarget(world: World, v: Villager, rng: Rng): { x: number; 
   const anchor = v.homeId ? world.buildings.get(v.homeId) : null;
   const ax = anchor ? anchor.cx : world.startX;
   const ay = anchor ? anchor.cy : world.startY;
+  // Only somewhere this villager can walk to: a stroll toward the far side of
+  // a wall used to cost a full search every half second, forever.
+  const comp = world.connectivity.componentAt(Math.floor(v.x), Math.floor(v.y));
   for (let i = 0; i < 12; i++) {
     const x = Math.floor(clamp(ax + rng.gaussian(0, 7), 2, world.map.width - 3));
     const y = Math.floor(clamp(ay + rng.gaussian(0, 7), 2, world.map.height - 3));
+    if (comp !== 0 && world.connectivity.componentAt(x, y) !== comp) continue;
     if (world.map.walkable(x, y) && world.map.terrain[world.map.idx(x, y)] !== TERRAIN.WATER) {
       return { x: x + 0.5, y: y + 0.5 };
     }

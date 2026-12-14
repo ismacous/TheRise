@@ -211,6 +211,11 @@ export interface Villager {
   stuckTimer: number;
   /** Closest this villager has been to its destination since setting it. */
   bestDist: number;
+  /**
+   * The last resource node this worker gave up reaching. Skipped by the next
+   * search, or the same unreachable shoal is handed straight back.
+   */
+  failedNodeId?: number;
   targetX: number;
   targetY: number;
   carrying: GoodId | null;

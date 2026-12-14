@@ -46,6 +46,27 @@ export class SpatialGrid<T extends { x: number; y: number }> {
     return true;
   }
 
+  /**
+   * Re-files an item that has moved from (oldX, oldY). Anything that roams —
+   * game, for now — must come through here, or queries keep looking for it
+   * where it was born and `remove` can no longer find it.
+   */
+  move(item: T, oldX: number, oldY: number): void {
+    const cs = this.cellSize;
+    const from = this.key(Math.floor(oldX / cs), Math.floor(oldY / cs));
+    const to = this.key(Math.floor(item.x / cs), Math.floor(item.y / cs));
+    if (from === to) return;
+    const arr = this.cells.get(from);
+    if (arr) {
+      const i = arr.indexOf(item);
+      if (i !== -1) {
+        arr.splice(i, 1);
+        if (arr.length === 0) this.cells.delete(from);
+      }
+    }
+    this.insert(item);
+  }
+
   rebuild(items: Iterable<T>): void {
     this.clear();
     for (const it of items) this.insert(it);
