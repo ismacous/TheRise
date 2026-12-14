@@ -1,4 +1,4 @@
-import type { BuildingId } from '../data/buildings';
+import { BUILDINGS, type BuildingId } from '../data/buildings';
 import type { GoodId } from '../data/goods';
 import { rankProgress } from './economy';
 import type { World } from './world';
@@ -21,6 +21,12 @@ const anyOf = (w: World, defs: BuildingId[]): number =>
 
 const stock = (w: World, good: GoodId): number => w.stockOf(good);
 
+/** Shelters standing at the founding (see `createNewGame`). */
+const FOUNDING_SHELTERS = 3;
+
+const countHousing = (w: World): number =>
+  w.buildingList.filter((b) => b.state === 'active' && BUILDINGS[b.def].housing).length;
+
 const obj = (
   id: string,
   icon: string,
@@ -40,9 +46,17 @@ export const OBJECTIVES: Objective[] = [
     'wood',
     'tree',
     'Ouvrir un camp de bûcherons',
-    "Placez-le au milieu des arbres : le rayon de coupe compte plus que la distance au village.",
+    "Placez-le au milieu des arbres : le rayon de coupe compte plus que la distance au village. Les villageois libres y prennent les postes d'eux-mêmes ; sa fiche règle la priorité.",
     { gold: 50 },
     (w) => [anyOf(w, ['woodcutter_camp', 'lumber_camp']), 1],
+  ),
+  obj(
+    'ruins',
+    'home',
+    'Relevez deux cabanes',
+    'Dix colons pour neuf lits. Les ruines autour de l’hôtel de ville se relèvent pour quelques rondins : touchez-en une.',
+    { gold: 40 },
+    (w) => [Math.min(2, Math.max(0, countHousing(w) - FOUNDING_SHELTERS)), 2],
   ),
   obj(
     'sawmill',
@@ -56,9 +70,20 @@ export const OBJECTIVES: Objective[] = [
     'food',
     'harvest',
     'Nourrir le village',
-    'Une hutte de cueilleur près des buissons à baies suffit pour commencer.',
+    'Une hutte de cueilleur près des buissons à baies suffit pour commencer. Elle passe en priorité haute : ses postes sont servis avant les autres.',
     { gold: 60 },
-    (w) => [anyOf(w, ['gatherer_hut', 'fisher_hut', 'hunter_camp', 'wheat_field']), 1],
+    (w) =>
+      [
+        w.buildingList.some(
+          (b) =>
+            ['gatherer_hut', 'fisher_hut', 'hunter_camp', 'wheat_field'].includes(b.def) &&
+            b.state === 'active' &&
+            b.workers.length > 0,
+        )
+          ? 1
+          : 0,
+        1,
+      ],
   ),
   obj(
     'houses',
@@ -72,7 +97,7 @@ export const OBJECTIVES: Objective[] = [
     'university',
     'research',
     'Fonder une université',
-    "Aucune étude n'est possible sans elle. Affectez-y des érudits : chacun accélère la recherche.",
+    "Aucune étude n'est possible sans elle. Des érudits s'y installent d'eux-mêmes : chacun accélère la recherche.",
     { gold: 60 },
     (w) => [countBuildings(w, 'university'), 1],
   ),

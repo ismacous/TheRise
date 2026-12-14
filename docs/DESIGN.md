@@ -238,7 +238,8 @@ travaux rembourse aussi.
 
 Chaque villageois est un agent autonome avec :
 
-- un **métier** attribué automatiquement selon la priorité des bâtiments ;
+- un **métier** attribué automatiquement selon la priorité des bâtiments (voir
+  « Qui travaille où » ci-dessous) ;
 - un **foyer** (le plus proche de son travail) ;
 - quatre besoins : satiété, bonheur, énergie, santé ;
 - une apparence propre : teint, cheveux, corpulence, tenue liée au métier.
@@ -250,19 +251,48 @@ inactif ──► récolte ──► marche vers le nœud ──► travail ─�
         ├─► production ──► marche vers l'atelier ──► travail
         ├─► livraison ──► source ──► destination
         ├─► chantier
-        ├─► manger (satiété < 32)
+        ├─► manger (satiété < 32, s'il y a de quoi manger)
         ├─► dormir (la nuit, énergie < 55)
         └─► éteindre un incendie
 ```
 
 Deux garde-fous évitent les blocages observés en test :
 
-- **Affectation manuelle.** Le joueur décide qui travaille où. L'ancien quota
-  automatique de porteurs (25 % des adultes) n'existe plus : les entrepôts
-  n'ont que le nombre de postes qu'ils offrent, et les adultes non affectés
-  sont précisément ceux qui bâtissent et transportent.
+- **La faim ne paralyse pas.** Un villageois affamé ne lâche son travail que
+  s'il existe quelque chose à manger : dépôt, marché, son propre atelier, ou à
+  défaut n'importe quel bâtiment qui a de la nourriture sur ses étagères (la
+  hutte du cueilleur, la boulangerie). S'il ne trouve rien, il continue de
+  travailler et ne cherche à nouveau que 10 à 20 s plus tard
+  (`RELIEF.hungerRetry`). Avant, la faim préemptait tout le monde à chaque
+  tick : plus personne ne cueillait et le village mourait, des baies plein
+  les huttes.
 - **Soupape d'auto-portage.** Un récolteur dont le camp est plein à 60 % porte
   lui-même une charge à l'entrepôt.
+
+### Qui travaille où
+
+L'affectation est **automatique par défaut**, avec la main du joueur par-dessus
+(`sim/staffing.ts`, chiffres dans `data/staffing.ts`) :
+
+- toutes les 3 s, et juste après la fin d'un chantier, les adultes libres vont
+  aux postes vides, priorité la plus haute d'abord ; à priorité égale, le
+  bâtiment le plus vide d'abord ;
+- chaque bâtiment a une **priorité** réglable depuis sa fiche : haute, normale,
+  basse ou aucune (« aucune » : l'automate n'y envoie personne). Par défaut, tout
+  ce qui nourrit (cueillette, chasse, pêche, champs, cuisines) est en haute,
+  l'hôtel de ville et les dépôts en basse, le reste en normale ;
+- quand les bras manquent, un poste prend un ouvrier à un bâtiment de priorité
+  **strictement plus basse** (quatre déplacements par passe au plus) ;
+- quelques adultes restent libres pour bâtir et transporter (le plus grand de
+  2 et 15 % des adultes) ; seule la priorité haute peut puiser dans cette
+  réserve ;
+- une affectation **à la main** est épinglée : l'automate ne la défait jamais.
+  Retirer un ouvrier à la main ferme son poste, que l'on rouvre en le touchant.
+
+Les adultes non affectés, et les porteurs des dépôts, sont ceux qui bâtissent
+et transportent. L'ancien quota automatique de porteurs (25 % des adultes)
+n'existe plus. `world.assignWorker` reste l'affectation « à la main » des
+scripts.
 
 ### Démographie
 
@@ -276,6 +306,23 @@ Deux garde-fous évitent les blocages observés en test :
   l'âge adulte, et seule l'immigration faisait croître la population.
 - L'immigration dépend du bonheur et du rang du village, et s'arrête net si les
   logements sont pleins ou si les vivres passent sous le seuil ci-dessous.
+
+### Le plancher : aucun échec définitif
+
+Un village mal géré maigrit, il ne meurt pas (`data/relief.ts`) :
+
+- sous 6 habitants (`RELIEF.populationFloor`), plus personne ne part, des
+  voyageurs arrivent sans condition de vivres ni de bonheur et apportent chacun
+  une besace de baies, et seuls les événements qui aident se produisent
+  (famille sur les routes, colporteur) ;
+- sous 0,35 jour de vivres, **un convoi de l'abbaye** apporte un jour et demi de
+  vivres (pour 30 bouches au plus), au plus une fois toutes les deux journées ;
+- un buisson de baies dépouillé ne meurt pas : il reste nu quatre minutes de
+  croissance, puis repousse ;
+- la scierie, la scierie à eau et la charbonnière laissent 20 rondins au dépôt
+  pour les chantiers (`INPUT_RESERVE`) : la seule source de rondins en coûte ;
+- le bois des arbres abattus sous un chantier va au chantier et n'est pas rendu
+  si on l'annule.
 
 ### Les seuils de vivres
 

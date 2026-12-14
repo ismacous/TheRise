@@ -8,7 +8,8 @@ import { taxHappiness } from './economy';
 import { gatherRadius, housingCapacity, outputMultiplier, storageCapacity, wholeUnits } from './levels';
 import { gatherYieldFor, workSpeedFor } from './modifiers';
 import { TERRAIN, type Building, type ResourceNode, type Villager } from './types';
-import { DAY_SECONDS, type World } from './world';
+import { DAY_SECONDS } from './clock';
+import type { World } from './world';
 
 /** A child becomes a worker after four days — about forty minutes of play. */
 export const ADULT_AGE = 4;

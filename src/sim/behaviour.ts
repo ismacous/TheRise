@@ -22,6 +22,8 @@ import { hasAllMaterials as siteHasAllMaterials, siteWork } from './build';
 import { noteSiteCarrier, siteErrand, siteStocked, workshopErrand } from './supply';
 import { recordOutput } from './output';
 import { activeRecipe, batchOutputs } from './recipes';
+import { exhaustBush } from './nature';
+import { RELIEF } from '../data/relief';
 import type { Building, HaulJob, Villager, VillagerTask } from './types';
 import type { World } from './world';
 
@@ -35,6 +37,7 @@ export function isNight(dayFraction: number): boolean {
 /** One villager, one simulation step. */
 export function updateVillager(world: World, v: Villager, dt: number): void {
   if (v.taskCooldown > 0) v.taskCooldown -= dt;
+  if (v.hungerWait !== undefined && v.hungerWait > 0) v.hungerWait -= dt;
   if (v.profession === 'child') {
     updateChild(world, v, dt);
     return;
@@ -50,10 +53,24 @@ export function updateVillager(world: World, v: Villager, dt: number): void {
   }
 
   // ── Survival overrides, in priority order ───────────────────────────────
-  if (v.task.kind !== 'eat' && v.satiety < 32) {
-    releaseNode(world, v);
-    clearTask(v);
-    v.task = { kind: 'eat', phase: 0 };
+  //
+  // Hunger only takes a villager off the job when there is something to eat.
+  // It used to preempt unconditionally, every tick: with the larders empty,
+  // `doEat` found nothing, sent the villager wandering, and the next tick put
+  // them back on "eat". Nobody gathered, hunted or carried any more, and the
+  // village starved to the last soul with berries in its huts. Now a villager
+  // who finds nothing keeps working and looks again a little later.
+  if (v.task.kind !== 'eat' && v.satiety < 32 && !(v.hungerWait! > 0)) {
+    const source = findFoodSource(world, v);
+    if (source) {
+      dropCarried(world, v);
+      releaseNode(world, v);
+      releaseJob(world, v);
+      clearTask(v);
+      v.task = { kind: 'eat', phase: 1, targetId: source.id };
+    } else {
+      v.hungerWait = hungerRetry(world);
+    }
   }
   if (v.task.kind === 'none' && isNight(world.time.dayFraction) && v.energy < 55 && v.homeId) {
     v.task = { kind: 'sleep', phase: 0 };
@@ -114,7 +131,7 @@ function updateChild(world: World, v: Villager, dt: number): void {
   // returned before the survival override, so every child born in the village
   // was dead within a quarter of an hour and only immigration ever grew the
   // population. A test now keeps a newborn alive to adulthood.
-  if (v.task.kind === 'eat' || v.satiety < 40) {
+  if (v.task.kind === 'eat' || (v.satiety < 40 && !(v.hungerWait! > 0))) {
     if (v.task.kind !== 'eat') {
       clearTask(v);
       v.task = { kind: 'eat', phase: 0 };
@@ -383,7 +400,13 @@ function doHarvest(world: World, v: Villager, dt: number): void {
     const consumedWhole = g.fells === true || node.maxAmount <= 1;
     const taken = consumedWhole ? out.amount : Math.min(out.amount, node.amount);
     node.amount -= consumedWhole ? node.maxAmount : taken;
-    if (consumedWhole || node.amount <= 0) world.killNode(node.id);
+    // A stripped berry bush lies bare and grows back; killing it emptied the
+    // woods around every gatherer's hut, one bush every six minutes.
+    if (consumedWhole) world.killNode(node.id);
+    else if (node.amount <= 0) {
+      if (node.kind === 'berry_bush') exhaustBush(world, node);
+      else world.killNode(node.id);
+    }
     node.claimedBy = 0;
     v.carrying = out.good;
     v.carryAmount = taken;
@@ -689,12 +712,12 @@ function doEat(world: World, v: Villager, dt: number): void {
   if (v.task.phase === 0) {
     const source = findFoodSource(world, v, v.task.fromId);
     if (!source) {
+      // Nothing anywhere: back to work, and look again in a while. Retrying
+      // every tick froze the village and re-pathed every villager ten times
+      // a second (JEU-M7).
       v.state = 'idle';
-      // Starvation is handled by the population system; keep wandering meanwhile.
-      v.task = { kind: 'wander' };
-      const t = wanderTarget(world, v, world.rng);
-      v.targetX = t.x;
-      v.targetY = t.y;
+      v.hungerWait = hungerRetry(world);
+      clearTask(v);
       return;
     }
     v.task.targetId = source.id;
@@ -731,25 +754,46 @@ function doEat(world: World, v: Villager, dt: number): void {
   }
 }
 
-/** `avoidId` skips a larder this villager has just failed to reach. */
-function findFoodSource(world: World, v: Villager, avoidId?: number): Building | null {
+/**
+ * Where to eat: a market or a depot, or the villager's own workplace. When
+ * none of those has anything, any building with food on its shelves will do
+ * — the gatherer's hut, the bakery — so that a famine is not fought with the
+ * berries locked in the huts that picked them.
+ *
+ * `avoidId` skips a larder this villager has just failed to reach.
+ */
+export function findFoodSource(world: World, v: Villager, avoidId?: number): Building | null {
   let best: Building | null = null;
   let bestD = Infinity;
+  let fallback: Building | null = null;
+  let fallbackD = Infinity;
   for (const b of world.buildingList) {
     if (b.state !== 'active' || b.id === avoidId) continue;
     const def = BUILDINGS[b.def];
     const isMarket = def.service?.kind === 'market';
-    const isStore = def.storage?.global;
-    if (!isMarket && !isStore) continue;
+    const isStore = def.storage?.global === true;
+    const own = b.id === v.workId;
+    const d2 = (b.cx - v.x) ** 2 + (b.cy - v.y) ** 2;
+    if (!isMarket && !isStore && !own) {
+      if (best || d2 >= fallbackD || !bestFoodIn(b)) continue;
+      fallbackD = d2;
+      fallback = b;
+      continue;
+    }
     if (!bestFoodIn(b)) continue;
     // Markets are strongly preferred: that is the whole point of building them.
-    const d = (b.cx - v.x) ** 2 + (b.cy - v.y) ** 2 * (isMarket ? 0.35 : 1.8);
+    const d = d2 * (isMarket ? 0.35 : own ? 0.6 : 1.8);
     if (d < bestD) {
       bestD = d;
       best = b;
     }
   }
-  return best;
+  return best ?? fallback;
+}
+
+function hungerRetry(world: World): number {
+  const [lo, hi] = RELIEF.hungerRetry;
+  return world.rng.range(lo, hi);
 }
 
 function bestFoodIn(b: Building): GoodId | null {
@@ -794,7 +838,14 @@ function doSleep(world: World, v: Villager, dt: number): void {
 function doWander(world: World, v: Villager, dt: number): void {
   v.state = 'relaxing';
   if (moveTowards(world, v, dt, v.targetX, v.targetY, 0.6)) clearTask(v);
+  // A stroll is optional. One aimed at a spot across the water used to retry
+  // a failing A* every half second for as long as the villager had nothing
+  // better to do — a thousand searches a minute for a single idle porter.
+  else if (v.stuckTimer > WANDER_PATIENCE) clearTask(v);
 }
+
+/** Seconds without getting closer after which a stroll is given up. */
+const WANDER_PATIENCE = 3;
 
 function doDouse(world: World, v: Villager, dt: number): void {
   const b = world.buildings.get(v.task.targetId!);

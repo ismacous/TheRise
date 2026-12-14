@@ -37,9 +37,9 @@ import { MeshBuilder } from './meshBuilder';
  * and there is one instanced mesh per kind: five draw calls for the lot.
  */
 
-export type MarkKind = 'idle' | 'stalled' | 'sick' | 'hungry' | 'sad';
+export type MarkKind = 'idle' | 'stalled' | 'sick' | 'hungry' | 'sad' | 'ruin';
 
-const KINDS: MarkKind[] = ['idle', 'stalled', 'sick', 'hungry', 'sad'];
+const KINDS: MarkKind[] = ['idle', 'stalled', 'sick', 'hungry', 'sad', 'ruin'];
 
 /** Camera distance below which villagers get their pins. */
 const PEOPLE_ZOOM = 42;
@@ -126,7 +126,22 @@ function sadGeometry(): BufferGeometry {
   return finish(b);
 }
 
+/**
+ * A roof: this ruin is a bed the village is missing. Shown only while the
+ * village is short of beds — the cheapest fix for that is lying in plain
+ * sight, and nothing used to point at it.
+ */
+function ruinGeometry(): BufferGeometry {
+  const b = pin(C.amber, C.amberDark);
+  b.box(0, 0.47, 0.03, 0.2, 0.13, 0.02, C.ink);
+  b.box(-0.07, 0.6, 0.03, 0.18, 0.05, 0.02, C.ink, 0, 0, 0.6);
+  b.box(0.07, 0.6, 0.03, 0.18, 0.05, 0.02, C.ink, 0, 0, -0.6);
+  b.box(0, 0.45, 0.04, 0.06, 0.09, 0.02, C.amber);
+  return finish(b);
+}
+
 const GEOMETRY: Record<MarkKind, () => BufferGeometry> = {
+  ruin: ruinGeometry,
   idle: idleGeometry,
   stalled: stalledGeometry,
   sick: sickGeometry,
@@ -170,8 +185,9 @@ export class MarkerRenderer {
     // nobody sees, and one that grows swallows the building it belongs to.
     const scale = Math.max(0.6, distance * 0.029);
 
+    const shortOfBeds = world.stats.housingCapacity <= world.stats.population;
     for (const b of world.buildingList) {
-      const kind = buildingMark(b);
+      const kind = buildingMark(b, shortOfBeds);
       if (!kind) continue;
       const y = world.map.footprintElevation(b.x, b.y, b.w, b.h) * HEIGHT_SCALE;
       const height = Math.max(1.6, Math.min(b.w, b.h) * 0.9 + 1.2);
@@ -232,7 +248,10 @@ function groundY(world: World, v: Villager): number {
   return world.map.sampleElevation(v.x, v.y) * HEIGHT_SCALE + 1.7;
 }
 
-function buildingMark(b: Building): MarkKind | null {
+function buildingMark(b: Building, shortOfBeds: boolean): MarkKind | null {
+  if (b.state === 'ruined') {
+    return shortOfBeds && !b.demolish && BUILDINGS[b.def].housing ? 'ruin' : null;
+  }
   if (b.state !== 'active' || !b.enabled) return null;
   const def = BUILDINGS[b.def];
   if (def.workers > 0 && b.workers.length === 0) return 'idle';

@@ -1,5 +1,6 @@
 import { BUILDINGS } from '../data/buildings';
 import { GOODS, type GoodId } from '../data/goods';
+import { INPUT_RESERVE } from '../data/relief';
 import { siteCost } from './build';
 import { storageCapacity } from './levels';
 import { activeRecipe, currentInputs } from './recipes';
@@ -103,6 +104,7 @@ export function findInputSource(
   good: GoodId,
   x: number,
   y: number,
+  depotsAllowed = true,
 ): Building | null {
   let best: Building | null = null;
   let bestD = Infinity;
@@ -110,6 +112,7 @@ export function findInputSource(
     if (b.id === consumer.id || b.state !== 'active') continue;
     if ((b.inv[good] ?? 0) <= 0) continue;
     const depot = isDepot(b);
+    if (depot && !depotsAllowed) continue;
     if (!depot && !producesGood(b, good)) continue;
     const d = (b.cx - x) ** 2 + (b.cy - y) ** 2 - (depot ? DEPOT_BONUS : 0);
     if (d < bestD) {
@@ -148,8 +151,12 @@ export function workshopErrand(world: World, b: Building): Errand | null {
   const capacity = storageCapacity(b) || 20;
   const have = b.inv[planned.good] ?? 0;
   const target = inputTarget(b, planned.good, capacity);
-  const inFlight = fetchersFor(world, b, planned.good) * GOODS[planned.good].carry;
+  const fetchers = fetchersFor(world, b, planned.good);
+  const inFlight = fetchers * GOODS[planned.good].carry;
   if (have + inFlight >= target) return null;
+  // The plan sized a reserve-limited trip for one worker: a second one
+  // reading the same plan would dig into the reserve.
+  if (fetchers > 0 && isDepot(from) && INPUT_RESERVE[b.def]?.[planned.good]) return null;
   return { from, good: planned.good, amount: planned.amount };
 }
 
@@ -184,9 +191,20 @@ function computeErrand(world: World, b: Building): Errand | null {
     const carry = GOODS[good].carry;
     const inFlight = fetchersFor(world, b, good) * carry;
     if (have + inFlight >= target) continue;
-    const from = findInputSource(world, b, good, b.cx, b.cy);
+    // Some workshops leave the depots a reserve for the building sites: a
+    // sawmill that turned the last log into planks left nothing to raise a
+    // new woodcutters' camp with, and the opening locked up. Taking straight
+    // from a camp is still fine — those logs are not in the stores yet.
+    const reserve = INPUT_RESERVE[b.def]?.[good] ?? 0;
+    // Whoever is already on the way has not taken their load out yet.
+    const spare = world.stockOf(good) - reserve - inFlight;
+    const depotsAllowed = reserve <= 0 || spare >= 1;
+    const from = findInputSource(world, b, good, b.cx, b.cy, depotsAllowed);
     if (!from) continue;
-    return { from, good, amount: Math.min(carry, target - have - inFlight) };
+    let amount = Math.min(carry, target - have - inFlight);
+    if (reserve > 0 && isDepot(from)) amount = Math.min(amount, Math.floor(spare));
+    if (amount <= 0) continue;
+    return { from, good, amount };
   }
   return null;
 }

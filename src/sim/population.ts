@@ -1,6 +1,7 @@
 import { clamp, damp } from '../core/util';
 import { BUILDINGS } from '../data/buildings';
-import { COMFORT_GOODS, GOODS } from '../data/goods';
+import { COMFORT_GOODS, GOODS, type GoodId } from '../data/goods';
+import { RELIEF } from '../data/relief';
 import {
   ADULT_AGE,
   FOOD_BIRTH_DAYS,
@@ -30,15 +31,19 @@ export function updateEmployment(world: World): void {
   for (const v of world.villagers) {
     if (!v.workId) continue;
     const b = world.buildings.get(v.workId);
+    // A fire that is put out leaves the building standing: its crew goes
+    // back to work rather than being dismissed for good. Dismissing them on
+    // the first tick of the fire stopped every burnt workshop for ever.
     const stillValid =
       b &&
-      b.state === 'active' &&
+      (b.state === 'active' || b.state === 'burning') &&
       canWork(v) &&
       b.workers.indexOf(v.id) < workerSlots(b);
     if (stillValid) continue;
     if (b) {
       const i = b.workers.indexOf(v.id);
       if (i !== -1) b.workers.splice(i, 1);
+      unpin(b, v.id);
     }
     v.workId = 0;
     v.profession = v.age < ADULT_AGE ? 'child' : 'idle';
@@ -50,6 +55,12 @@ export function updateEmployment(world: World): void {
   for (const v of world.villagers) {
     if (v.profession === 'child' && v.age >= ADULT_AGE) v.profession = 'idle';
   }
+}
+
+function unpin(b: Building, id: number): void {
+  if (!b.pinned) return;
+  const i = b.pinned.indexOf(id);
+  if (i !== -1) b.pinned.splice(i, 1);
 }
 
 export function updateHousing(world: World): void {
@@ -258,7 +269,9 @@ export function removeVillager(world: World, v: Villager, cause: string): void {
  */
 export function updateEmigration(world: World, dt: number): void {
   const s = world.stats;
-  if (world.villagers.length <= 3) return;
+  // Below the floor nobody leaves: a handful of people is a village that can
+  // still recover, and DESIGN §1 promises that it will.
+  if (world.villagers.length <= RELIEF.populationFloor) return;
   const desperate = s.foodDays < FOOD_EXODUS_DAYS || s.happiness < 22;
   if (!desperate) return;
 
@@ -283,6 +296,10 @@ export function updateEmigration(world: World, dt: number): void {
 /** Newcomers drift in when the village is attractive and has spare beds. */
 export function updateImmigration(world: World, dt: number): void {
   const s = world.stats;
+  if (s.population < RELIEF.populationFloor) {
+    floorImmigration(world, dt);
+    return;
+  }
   if (s.housingCapacity - s.population < 2) return;
   if (s.happiness < 48 || s.foodDays < FOOD_IMMIGRATION_DAYS) return;
   const attractiveness = clamp((s.happiness - 40) / 30, 0, 1.6) * (1 + (s.tier - 1) * 0.2);
@@ -299,6 +316,36 @@ export function updateImmigration(world: World, dt: number): void {
   }
   world.notify(
     group === 1 ? 'Un voyageur s’installe au village' : `${group} nouveaux venus s’installent`,
+    'arrive',
+    'good',
+    ex,
+    ey,
+  );
+}
+
+/**
+ * The floor under the population. A village with almost nobody left draws
+ * newcomers whatever its larder and its mood: there is always someone on
+ * the road looking for a roof, and each brings a little food with them. A
+ * village that once reached zero stayed there for the rest of the game, its
+ * storehouses full and its fires burning unattended.
+ */
+function floorImmigration(world: World, dt: number): void {
+  if (world.rng.next() >= RELIEF.floorArrivalPerSecond * dt) return;
+  const hall = world.buildingList.find((b) => b.def === 'town_hall');
+  const ex = hall ? hall.cx : world.startX;
+  const ey = hall ? hall.cy : world.startY;
+  const group = world.rng.int(1, 3);
+  for (let i = 0; i < group; i++) {
+    createVillager(world, ex + world.rng.range(-2, 2), ey + world.rng.range(-2, 2), world.rng.range(5, 18));
+    for (const [good, amount] of Object.entries(RELIEF.newcomerProvisions)) {
+      world.addToStock(good as GoodId, amount as number, ex, ey);
+    }
+  }
+  world.notify(
+    group === 1
+      ? 'Un voyageur s’installe dans le village déserté, sa besace pleine'
+      : `${group} voyageurs s’installent dans le village déserté, avec leurs provisions`,
     'arrive',
     'good',
     ex,

@@ -20,6 +20,8 @@ import { updateObjectives } from './objectives';
 import { updateConsumables } from './consumables';
 import { updateBuildingMeters } from './output';
 import { updateResearch } from './research';
+import { updateStaffing } from './staffing';
+import { STAFFING } from '../data/staffing';
 import { NUTRITION_PER_DAY, countFoodVariety, createVillager, rescueIfTrapped } from './villagers';
 import { DAYS_PER_SEASON, DAY_SECONDS, World } from './world';
 import { NodeBaseline } from './nodeBaseline';
@@ -37,6 +39,7 @@ export class Simulation {
   private accumulator = 0;
   private jobTimer = 0;
   private employmentTimer = 0;
+  private staffingTimer = 1;
   private statsTimer = 0;
   private outputTimer = 1;
   private serviceTimer = 0;
@@ -57,6 +60,10 @@ export class Simulation {
   constructor(genOpts: Partial<WorldGenOptions> = {}) {
     this.world = new World(genOpts);
     this.baseline = new NodeBaseline(this.world.nodes.values());
+    // A finished building should not stand empty until the next pass.
+    this.world.emitter.on('buildingCompleted', () => {
+      this.staffingTimer = Math.min(this.staffingTimer, STAFFING.afterCompletion);
+    });
   }
 
   /**
@@ -112,6 +119,11 @@ export class Simulation {
       this.employmentTimer = 2.2;
       updateEmployment(w);
       updateHousing(w);
+    }
+    this.staffingTimer -= dt;
+    if (this.staffingTimer <= 0) {
+      this.staffingTimer = STAFFING.interval;
+      updateStaffing(w);
     }
     this.serviceTimer -= dt;
     if (this.serviceTimer <= 0) {

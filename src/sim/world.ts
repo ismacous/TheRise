@@ -27,6 +27,7 @@ import { createPartnerRuntime, type PartnerRuntime } from './economy';
 import { randomVillageName } from '../data/names';
 import { TRADE_PARTNERS } from '../data/trade';
 import { DAWN, DUSK } from './clock';
+import { canWork, dropCarried } from './villagers';
 import { History, type LedgerSource } from './history';
 import { DesirePaths } from './paths';
 import { TileMap } from './tilemap';
@@ -167,6 +168,11 @@ export class World {
    * windfall to get through its first day.
    */
   eventCooldown = 200;
+  /**
+   * Seconds before the abbey may send another relief convoy. Not saved: at
+   * worst a reload brings the next convoy forward.
+   */
+  reliefCooldown = 0;
   /** Ids of guided objectives the player has already ticked off. */
   completedObjectives = new Set<string>();
 
@@ -552,7 +558,11 @@ export class World {
       return null;
     }
 
-    // Clear trees and bushes under the footprint; the logs are a nice refund.
+    // Clear trees and bushes under the footprint. The timber goes into the
+    // site it was cleared for, up to what the site needs, and is not handed
+    // back if the plan is cancelled: it used to go straight to the stores,
+    // and placing then cancelling a site on a wooded plot was free logs
+    // (thirty tries, ninety-seven logs, no worker, no time, no gold).
     let salvage = 0;
     for (let j = y; j < y + h; j++) {
       for (let i = x; i < x + w; i++) {
@@ -565,7 +575,7 @@ export class World {
         }
       }
     }
-    if (salvage > 0) this.addToStock('logs', salvage);
+    if (salvage > 0 && instant) this.addToStock('logs', salvage);
 
     this.map.flatten(x, y, w, h);
     this.terrainChanges.push({ x, y, w, h });
@@ -604,6 +614,12 @@ export class World {
     if (instant) {
       for (const [g, amt] of Object.entries(def.cost)) b.delivered[g as GoodId] = amt as number;
       b.buildProgress = def.buildWork;
+    } else if (salvage > 0) {
+      const used = Math.min(salvage, def.cost.logs ?? 0);
+      if (used > 0) {
+        b.delivered.logs = used;
+        b.salvage = used;
+      }
     }
     this.map.setOccupancy(x, y, w, h, b.id);
     this.buildings.set(b.id, b);
@@ -632,7 +648,9 @@ export class World {
     }
     if (refund) {
       for (const [g, amt] of Object.entries(b.delivered)) {
-        this.addToStock(g as GoodId, Math.floor((amt as number) * 0.5));
+        // Timber cut on the plot itself is not the player's to take back.
+        const own = g === 'logs' ? Math.max(0, (amt as number) - (b.salvage ?? 0)) : (amt as number);
+        this.addToStock(g as GoodId, Math.floor(own * 0.5));
       }
       for (const [g, amt] of Object.entries(b.inv)) {
         this.addToStock(g as GoodId, amt as number);
@@ -924,6 +942,9 @@ export class World {
     for (const v of this.villagers) {
       if (v.workId !== 0) continue;
       if (v.profession === 'child') continue;
+      // Too old to work: offering them filled the slot for two seconds, until
+      // the employment pass sent them home again (SIM-m4).
+      if (!canWork(v)) continue;
       out.push(v);
     }
     out.sort(
@@ -932,32 +953,71 @@ export class World {
     return out;
   }
 
-  /** Fills one slot with the nearest free adult. Returns them, or null. */
+  /**
+   * The player's hand: fills one slot with the nearest free adult and pins
+   * them there, so the automatic staffing (`sim/staffing.ts`) never moves
+   * them. Returns them, or null. Scripts use it too.
+   */
   assignWorker(id: number): Villager | null {
     const b = this.buildings.get(id);
     if (!b || b.state !== 'active') return null;
     if (b.workers.length >= workerSlots(b)) return null;
     const [v] = this.availableWorkers(b);
     if (!v) return null;
+    this.hire(b, v);
+    (b.pinned ??= []).push(v.id);
+    // Assigning by hand reopens a slot the player had closed.
+    if (b.staffCap !== undefined) {
+      if (b.workers.length >= workerSlots(b)) b.staffCap = undefined;
+      else b.staffCap = Math.max(b.staffCap, b.workers.length);
+    }
+    return v;
+  }
+
+  /** Puts a villager on a building's payroll. No checks: callers make them. */
+  hire(b: Building, v: Villager): void {
+    dropCarried(this, v);
+    for (const j of this.haulJobs) if (j.claimedBy === v.id) j.claimedBy = 0;
+    if (v.task.nodeId) {
+      const n = this.nodes.get(v.task.nodeId);
+      if (n && n.claimedBy === v.id) n.claimedBy = 0;
+    }
     b.workers.push(v.id);
     v.workId = b.id;
     v.profession = BUILDINGS[b.def].profession;
     v.task = { kind: 'none' };
-    return v;
+    v.path = null;
   }
 
-  /** Sends a worker back to the pool of general labourers. */
-  unassignWorker(id: number, villagerId: number): void {
+  /**
+   * Takes a worker off a building and back to the pool of labourers.
+   *
+   * `byHand` is the player's gesture: it also closes the slot, or the
+   * automatic staffing would send somebody else straight back into it.
+   */
+  unassignWorker(id: number, villagerId: number, byHand = true): void {
     const b = this.buildings.get(id);
     if (!b) return;
     const i = b.workers.indexOf(villagerId);
     if (i === -1) return;
     b.workers.splice(i, 1);
+    if (b.pinned) {
+      const k = b.pinned.indexOf(villagerId);
+      if (k !== -1) b.pinned.splice(k, 1);
+    }
+    if (byHand) b.staffCap = b.workers.length;
     const v = this.villagerById.get(villagerId);
     if (!v) return;
+    dropCarried(this, v);
+    if (v.task.nodeId) {
+      const n = this.nodes.get(v.task.nodeId);
+      if (n && n.claimedBy === v.id) n.claimedBy = 0;
+    }
+    for (const j of this.haulJobs) if (j.claimedBy === v.id) j.claimedBy = 0;
     v.workId = 0;
     v.profession = 'idle';
     v.task = { kind: 'none' };
+    v.path = null;
   }
 
   killNode(id: number): void {

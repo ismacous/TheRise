@@ -3,6 +3,7 @@ import type { GoodId } from '../data/goods';
 import type { OutputMeter } from './output';
 import type { ProfessionId } from '../data/professions';
 import type { ResearchId } from '../data/research';
+import type { WorkPriority } from '../data/staffing';
 
 export type Season = 'spring' | 'summer' | 'autumn' | 'winter';
 
@@ -133,6 +134,20 @@ export interface Building {
   herd: number;
   /** Last reason the building could not work, for the UI. */
   stall: string | null;
+  /**
+   * Staffing priority set by the player; absent means the default for the
+   * building's kind (`data/staffing.ts`). Optional so that older saves load.
+   */
+  priority?: WorkPriority;
+  /** Workers the player assigned by hand: the automaton never moves them. */
+  pinned?: number[];
+  /**
+   * Slots the automaton may fill, when the player has closed some by taking
+   * a worker off by hand. Absent means every slot.
+   */
+  staffCap?: number;
+  /** Logs salvaged from the trees cleared for this site (not refunded on cancel). */
+  salvage?: number;
   /** Cached walkable "door" tile, invalidated when the layout changes. */
   entrance?: { x: number; y: number };
   entranceVersion?: number;
@@ -240,6 +255,11 @@ export interface Villager {
    * merely damped toward on the ticks in between.
    */
   happinessTarget: number;
+  /**
+   * Seconds before a hungry villager who found nothing to eat looks again.
+   * Optional so that older saves load.
+   */
+  hungerWait?: number;
 }
 
 export interface HaulJob {
@@ -283,6 +303,7 @@ export type VillageEventKind =
   | 'bumper_crop'
   | 'wandering_family'
   | 'merchant_visit'
+  | 'relief_convoy'
   | 'wolves';
 
 export interface ActiveEvent {

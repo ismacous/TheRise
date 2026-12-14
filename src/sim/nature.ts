@@ -1,6 +1,7 @@
 import { clamp } from '../core/util';
 import { BUILDINGS } from '../data/buildings';
 import { canCloseSafely } from './connectivity';
+import { RELIEF } from '../data/relief';
 import { TERRAIN, type ResourceNode } from './types';
 import type { World } from './world';
 
@@ -47,13 +48,33 @@ export function updateNature(world: World, tickDt: number): void {
   for (const n of natureSlice(world)) {
     if (n.kind === 'tree' && n.growth < 1) {
       n.growth = Math.min(1, n.growth + dt * 0.006 * growth);
-    } else if (n.kind === 'berry_bush' && n.amount < n.maxAmount) {
-      n.amount = Math.min(n.maxAmount, n.amount + dt * 0.35 * growth);
+    } else if (n.kind === 'berry_bush') {
+      if (n.growth < 1) {
+        // Stripped bare: nothing to pick until it has rested.
+        n.growth = Math.min(1, n.growth + (dt * growth) / RELIEF.berryRegrowDelay);
+        if (n.growth >= 1) world.nodeChanges.push({ x: n.x, y: n.y });
+      } else if (n.amount < n.maxAmount) {
+        n.amount = Math.min(n.maxAmount, n.amount + dt * 0.35 * growth);
+      }
     }
   }
 
   updateForesters(world, tickDt, growth);
   updateHerds(world, tickDt);
+}
+
+/**
+ * A berry bush picked clean. It used to be removed from the map, and nothing
+ * ever put one back: the woods around a gatherer's hut emptied one bush every
+ * six minutes. Now it rests for `RELIEF.berryRegrowDelay` (its `growth` runs
+ * from 0 back to 1 meanwhile, and `amount` stays at 0 so nobody comes to pick
+ * it), then fills up again.
+ */
+export function exhaustBush(world: World, n: ResourceNode): void {
+  n.amount = 0;
+  n.growth = 0;
+  n.claimedBy = 0;
+  world.nodeChanges.push({ x: n.x, y: n.y });
 }
 
 function updateForesters(world: World, dt: number, growth: number): void {
