@@ -163,6 +163,9 @@ describe('ruins', () => {
     const { w, ruin } = aRuin('repair');
     const def = BUILDINGS[ruin.def];
     w.treasury = 2000;
+    // The valley's ruins are cottages as well as shacks now, and a cottage is
+    // only raised again once the village knows how to build one.
+    study(w, 'r_cottages');
 
     // Cheaper in coin, in materials and in labour than starting from bare
     // ground — that is the whole reason to keep a ruin.

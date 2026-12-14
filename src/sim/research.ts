@@ -1,5 +1,6 @@
 import { BUILDINGS } from '../data/buildings';
 import { MAX_TIER, RESEARCH, researchOfTier, type ResearchId } from '../data/research';
+import { supplyBoost } from './consumables';
 import { outputMultiplier } from './levels';
 import { computeModifiers } from './modifiers';
 import type { Building } from './types';
@@ -36,8 +37,8 @@ export function researchSpeed(world: World): number {
     if (b.workers.length === 0) continue;
     let out = 0.6 * b.workers.length;
     out *= outputMultiplier(b);
-    // Candles let them keep reading after dusk.
-    if ((b.inv.candles ?? 0) > 0) out *= 1.35;
+    // Candles, while there are some to burn (see `consumables.ts`).
+    out *= supplyBoost(b);
     speed += out;
   }
   return speed * world.modifiers.researchRate;

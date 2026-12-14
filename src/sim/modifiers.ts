@@ -50,6 +50,7 @@ export function emptyModifiers(): Modifiers {
 /** Folds every completed research into a single modifier bundle. */
 export function computeModifiers(completed: Iterable<ResearchId>): Modifiers {
   const m = emptyModifiers();
+  const tradeTiers = new Set<number>();
   for (const id of completed) {
     const def = RESEARCH[id];
     if (!def) continue;
@@ -81,7 +82,7 @@ export function computeModifiers(completed: Iterable<ResearchId>): Modifiers {
           m.foodUpkeep *= e.mul;
           break;
         case 'trade_tier':
-          m.tradeTier = Math.max(m.tradeTier, e.value);
+          tradeTiers.add(e.value);
           break;
         case 'deposit_richness':
           m.depositRichness *= e.mul;
@@ -110,6 +111,9 @@ export function computeModifiers(completed: Iterable<ResearchId>): Modifiers {
       }
     }
   }
+  // Trade tiers open in order. Two studies of the same era give the third and
+  // the fourth; taking the far roads first must not skip the charter.
+  while (tradeTiers.has(m.tradeTier + 1)) m.tradeTier++;
   return m;
 }
 

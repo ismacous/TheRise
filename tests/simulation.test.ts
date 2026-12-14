@@ -229,6 +229,25 @@ describe('early game loop', () => {
 });
 
 describe('trade', () => {
+  /**
+   * The trade post near the start. A fixed tile used to do, until the opening
+   * ruins moved (they draw from a stream of their own now) and one of them
+   * landed on it.
+   */
+  function placePost(w: World) {
+    for (let r = 0; r < 30; r++) {
+      for (let j = -r; j <= r; j++) {
+        for (let i = -r; i <= r; i++) {
+          if (Math.abs(i) !== r && Math.abs(j) !== r) continue;
+          const x = Math.round(w.startX + 8 + i);
+          const y = Math.round(w.startY + 8 + j);
+          if (w.canPlace('trade_post', x, y).ok) return w.place('trade_post', x, y, 0, true);
+        }
+      }
+    }
+    return null;
+  }
+
   it('refuses trade without a post and settles a sale once unlocked', () => {
     const sim = createNewGame({ seed: 'trade' });
     const w = sim.world;
@@ -237,8 +256,7 @@ describe('trade', () => {
     w.research.completed.add('r_marketplace');
     w.research.completed.add('r_trade_post');
     w.modifiers.tradeTier = 1;
-    const post = w.place('trade_post', w.startX + 8, w.startY + 8, 0, true);
-    expect(post ?? w.buildingList.find((b) => b.def === 'trade_post')).toBeTruthy();
+    expect(placePost(w)).toBeTruthy();
 
     w.addToStock('planks', 40);
     w.refreshStockCache();
@@ -254,8 +272,8 @@ describe('trade', () => {
     const w = sim.world;
     w.research.completed.add('r_trade_post');
     w.modifiers.tradeTier = 1;
-    w.place('trade_post', w.startX + 8, w.startY + 8, 0, true);
     w.treasury = 5000;
+    expect(placePost(w)).toBeTruthy();
     const before = w.stockOf('stone');
     const res = orderBuy(w, 'valmoreau', 'stone', 20);
     expect(res.ok, res.reason).toBe(true);

@@ -1,5 +1,6 @@
 import type { BuildingId } from '../data/buildings';
 import type { GoodId } from '../data/goods';
+import { rankProgress } from './economy';
 import type { World } from './world';
 
 export interface Objective {
@@ -143,7 +144,7 @@ export const OBJECTIVES: Objective[] = [
     'iron',
     'anvil',
     'Couler un lingot de fer',
-    'Mine de fer et fonderie. Le fer ouvre les outils, la mer et les grands bâtiments.',
+    'Mine de fer, charbon et fonderie. Le fer ouvre les outils, la mer et les grands bâtiments.',
     { gold: 570 },
     (w) => [Math.min(stock(w, 'iron_ingot'), 10), 10],
   ),
@@ -153,21 +154,23 @@ export const OBJECTIVES: Objective[] = [
     'Devenir un gros bourg',
     '60 habitants, 50 % de bonheur et deux services.',
     { gold: 800 },
-    (w) => [w.stats.population, 60],
+    // The rank, not the head count: the text has always promised the
+    // happiness and the services too, and only the population was checked.
+    (w) => (w.stats.tier >= 3 ? [3, 3] : rankProgress(w, 3)),
   ),
   obj(
     'tools',
     'build',
     'Forger des outils',
-    'Les outils accélèrent tous vos récolteurs. Ils se remboursent en quelques jours.',
+    "Lingot, planche et charbon à la forge. Les mines d'or et profondes en réclament, et les marchands les paient bien.",
     { gold: 650 },
     (w) => [Math.min(stock(w, 'tools'), 15), 15],
   ),
   obj(
     'jewel',
     'gem',
-    "Vendre de l'orfèvrerie",
-    "Or, fonderie, atelier d'orfèvre. L'objet le plus cher du jeu.",
+    "Façonner de l'orfèvrerie",
+    "Or, fonderie, atelier d'orfèvre : trois pièces en réserve. L'objet le plus cher du jeu.",
     { gold: 1300 },
     (w) => [Math.min(stock(w, 'jewellery'), 3), 3],
   ),

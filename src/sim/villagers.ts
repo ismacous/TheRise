@@ -5,7 +5,7 @@ import { GOODS, type GoodId } from '../data/goods';
 import { FEMALE_NAMES, HAIR_COLORS, MALE_NAMES, SKIN_TONES, SURNAMES } from '../data/names';
 import type { ProfessionId } from '../data/professions';
 import { taxHappiness } from './economy';
-import { gatherRadius, outputMultiplier, storageCapacity } from './levels';
+import { gatherRadius, housingCapacity, outputMultiplier, storageCapacity, wholeUnits } from './levels';
 import { gatherYieldFor, workSpeedFor } from './modifiers';
 import { TERRAIN, type Building, type ResourceNode, type Villager } from './types';
 import { DAY_SECONDS, type World } from './world';
@@ -286,10 +286,12 @@ export function yieldFromNode(world: World, b: Building, n: ResourceNode): { goo
   if (entries.length === 0) {
     // Deep mine and other polymorphic extractors take whatever the vein holds.
     const good = NODE_GOOD[n.kind];
-    return { good, amount: Math.max(1, Math.round(3 * mul)) };
+    return { good, amount: wholeUnits(b, good, 3 * mul) };
   }
   const [good, amount] = entries[0];
-  return { good, amount: Math.max(1, Math.round(amount * mul)) };
+  // The fraction is carried to the next trip rather than rounded away, or a
+  // level's +35 % vanishes on a yield of one or two (see `wholeUnits`).
+  return { good, amount: wholeUnits(b, good, amount * mul) };
 }
 
 /** Secondary outputs (hides from the hunting lodge, etc.). */
@@ -298,7 +300,7 @@ export function extraYields(_world: World, b: Building): Array<[GoodId, number]>
   if (!g) return [];
   const mul = outputMultiplier(b);
   const entries = Object.entries(g.outputs) as Array<[GoodId, number]>;
-  return entries.slice(1).map(([good, amount]) => [good, Math.max(1, Math.round(amount * mul))]);
+  return entries.slice(1).map(([good, amount]) => [good, wholeUnits(b, good, amount * mul)]);
 }
 
 export function workRate(world: World, v: Villager, profession: ProfessionId): number {
@@ -338,7 +340,10 @@ export function happinessTarget(world: World, v: Villager): number {
   if (home) {
     const def = BUILDINGS[home.def];
     h += (def.housing?.comfort ?? 0) * 14;
-    const crowd = home.residents.length / Math.max(1, def.housing?.capacity ?? 1);
+    // Against the beds the home has at its level: measured against the base
+    // capacity, a manor improved to III counted 22 residents in 12 beds and
+    // made everyone in it miserable for having paid for the work.
+    const crowd = home.residents.length / Math.max(1, housingCapacity(home));
     if (crowd > 1) h -= (crowd - 1) * 25;
   } else {
     h -= 24;

@@ -29,8 +29,8 @@ export type PlacementRule =
   | { kind: 'land' }
   /** Footprint must touch water (rivers, lake). */
   | { kind: 'shore' }
-  /** Footprint must cover at least one node of the given kind. */
-  | { kind: 'deposit'; node: NodeKind }
+  /** Footprint must cover at least one node of the given kind, or of any of them. */
+  | { kind: 'deposit'; node: NodeKind | NodeKind[] }
   /** Free-form tile painting (roads, fields). */
   | { kind: 'paint' }
   /**
@@ -126,6 +126,13 @@ export interface BuildingDef {
   };
   /** Pasture animals raised on site. */
   livestock?: { animal: 'chicken' | 'sheep' | 'cattle'; capacity: number };
+  /**
+   * A supply the building burns while it works, and what having some does
+   * for it: the scholars' candles, the chapel's. `perWorkerPerDay` is spent
+   * for each staffed post over a game day; `boost` multiplies the building's
+   * effect (study speed, service strength) as long as one is left.
+   */
+  burns?: { good: GoodId; perWorkerPerDay: number; boost: number };
   upgradesTo?: BuildingId;
   tier: number;
   /** Fire risk multiplier; workshops with furnaces burn more easily. */
@@ -356,7 +363,7 @@ export const BUILDINGS: Record<BuildingId, BuildingDef> = {
     },
     tier: 1,
     fireRisk: 1.1,
-    desc: "Conserve les vivres au frais et ralentit la famine hivernale.",
+    desc: "Six cents places réservées aux vivres : de quoi voir venir l'hiver, quand les champs ne donnent plus.",
   }),
 
   // ── Gathering ───────────────────────────────────────────────────────────
@@ -383,7 +390,9 @@ export const BUILDINGS: Record<BuildingId, BuildingDef> = {
     name: 'Exploitation forestière',
     category: 'gathering',
     size: [3, 3],
-    cost: { planks: 16, tools: 2 },
+    // Planks and stone, not tools: the study comes in era 2 and the forge in
+    // era 4, so a tool bill kept the camp out of reach for two eras.
+    cost: { planks: 18, stone: 10 },
     goldCost: 40,
     buildWork: 90,
     workers: 4,
@@ -628,7 +637,9 @@ export const BUILDINGS: Record<BuildingId, BuildingDef> = {
     name: 'Mine de fer',
     category: 'gathering',
     size: [3, 3],
-    cost: { planks: 24, tools: 3 },
+    // No tools: tools come from the forge, the forge wants ingots, ingots
+    // want ore — from this mine. Without trade it could never be built.
+    cost: { planks: 26, stone: 16 },
     goldCost: 70,
     buildWork: 130,
     workers: 4,
@@ -671,7 +682,9 @@ export const BUILDINGS: Record<BuildingId, BuildingDef> = {
     buildWork: 230,
     workers: 7,
     profession: 'miner',
-    placement: { kind: 'deposit', node: 'coal_vein' },
+    // Any vein, as the description has always said: an iron or gold mine had
+    // to sit on coal as well to be dug deeper.
+    placement: { kind: 'deposit', node: ['coal_vein', 'iron_vein', 'gold_vein'] },
     requires: 'r_deep_mining',
     gather: {
       nodes: ['coal_vein', 'iron_vein', 'gold_vein'],
@@ -682,7 +695,7 @@ export const BUILDINGS: Record<BuildingId, BuildingDef> = {
     storage: { capacity: 160, accepts: ['coal', 'iron_ore', 'gold_ore'] },
     tier: 2,
     fireRisk: 1.2,
-    desc: "Puits profond, pompes et monte-charges. Exploite n'importe quel filon, deux fois plus vite.",
+    desc: "Puits profond, pompes et monte-charges. Exploite n'importe quel filon : moitié plus de fer qu'une mine de fer, trois fois plus d'or qu'une mine d'or.",
   }),
 
   // ── Farming & livestock ────────────────────────────────────────────────
@@ -815,7 +828,7 @@ export const BUILDINGS: Record<BuildingId, BuildingDef> = {
     storage: { capacity: 160, accepts: ['logs', 'planks'] },
     tier: 2,
     fireRisk: 1.0,
-    desc: "La roue à aubes travaille jour et nuit : deux fois plus de planches par rondin.",
+    desc: "La roue à aubes fait le gros du travail : deux planches par rondin au lieu d'une et demie, et deux fois plus de planches par heure de travail.",
   }),
   charcoal_burner: b({
     id: 'charcoal_burner',
@@ -847,7 +860,11 @@ export const BUILDINGS: Record<BuildingId, BuildingDef> = {
     profession: 'mason',
     placement: { kind: 'land' },
     requires: 'r_clay_working',
-    recipe: { inputs: { clay: 3, charcoal: 1 }, outputs: { bricks: 4 }, work: 12 },
+    recipe: { inputs: { clay: 3, charcoal: 1 }, outputs: { bricks: 4 }, work: 12, label: 'Charbon de bois' },
+    recipes: [
+      { inputs: { clay: 3, charcoal: 1 }, outputs: { bricks: 4 }, work: 12, label: 'Charbon de bois' },
+      { inputs: { clay: 3, coal: 1 }, outputs: { bricks: 4 }, work: 12, label: 'Charbon' },
+    ],
     storage: { capacity: 70, accepts: ['clay', 'charcoal', 'coal', 'bricks'] },
     tier: 1,
     fireRisk: 2.0,
@@ -866,9 +883,12 @@ export const BUILDINGS: Record<BuildingId, BuildingDef> = {
     placement: { kind: 'land' },
     requires: 'r_iron_working',
     recipe: { inputs: { iron_ore: 2, charcoal: 1 }, outputs: { iron_ingot: 1 }, work: 14, label: 'Fer' },
+    // Mined coal recipes come last so a saved smelter keeps the recipe it had.
     recipes: [
       { inputs: { iron_ore: 2, charcoal: 1 }, outputs: { iron_ingot: 1 }, work: 14, label: 'Fer' },
       { inputs: { gold_ore: 2, charcoal: 1 }, outputs: { gold_ingot: 1 }, work: 20, label: 'Or' },
+      { inputs: { iron_ore: 2, coal: 1 }, outputs: { iron_ingot: 1 }, work: 14, label: 'Fer au charbon' },
+      { inputs: { gold_ore: 2, coal: 1 }, outputs: { gold_ingot: 1 }, work: 20, label: 'Or au charbon' },
     ],
     storage: { capacity: 80, accepts: ['iron_ore', 'gold_ore', 'charcoal', 'coal', 'iron_ingot', 'gold_ingot'] },
     tier: 1,
@@ -887,11 +907,15 @@ export const BUILDINGS: Record<BuildingId, BuildingDef> = {
     profession: 'blacksmith',
     placement: { kind: 'land' },
     requires: 'r_blacksmithing',
-    recipe: { inputs: { iron_ingot: 1, planks: 1, coal: 1 }, outputs: { tools: 2 }, work: 18 },
+    recipe: { inputs: { iron_ingot: 1, planks: 1, coal: 1 }, outputs: { tools: 2 }, work: 18, label: 'Charbon' },
+    recipes: [
+      { inputs: { iron_ingot: 1, planks: 1, coal: 1 }, outputs: { tools: 2 }, work: 18, label: 'Charbon' },
+      { inputs: { iron_ingot: 1, planks: 1, charcoal: 1 }, outputs: { tools: 2 }, work: 18, label: 'Charbon de bois' },
+    ],
     storage: { capacity: 60, accepts: ['iron_ingot', 'planks', 'coal', 'charcoal', 'tools'] },
     tier: 1,
     fireRisk: 2.2,
-    desc: "Les outils accélèrent tous vos récolteurs. Un investissement qui se rembourse vite.",
+    desc: "Lingot, planche et charbon donnent des outils : les grands chantiers miniers en réclament, et les marchands les paient bien.",
   }),
   goldsmith: b({
     id: 'goldsmith',
@@ -941,18 +965,24 @@ export const BUILDINGS: Record<BuildingId, BuildingDef> = {
     profession: 'butcher',
     placement: { kind: 'land' },
     requires: 'r_food_preservation',
-    recipe: { inputs: { fish: 2, charcoal: 1 }, outputs: { smoked_fish: 2 }, work: 10 },
+    recipe: { inputs: { fish: 2, charcoal: 1 }, outputs: { smoked_fish: 2 }, work: 10, label: 'Charbon de bois' },
+    recipes: [
+      { inputs: { fish: 2, charcoal: 1 }, outputs: { smoked_fish: 2 }, work: 10, label: 'Charbon de bois' },
+      { inputs: { fish: 2, coal: 1 }, outputs: { smoked_fish: 2 }, work: 10, label: 'Charbon' },
+    ],
     storage: { capacity: 60, accepts: ['fish', 'charcoal', 'coal', 'smoked_fish'] },
     tier: 1,
     fireRisk: 2.0,
-    desc: "Le poisson fumé se garde tout l'hiver et nourrit deux fois mieux.",
+    desc: "Deux poissons et un peu de charbon : le poisson fumé nourrit deux fois mieux que le frais.",
   }),
   windmill: b({
     id: 'windmill',
     name: 'Moulin à vent',
     category: 'industry',
     size: [3, 3],
-    cost: { planks: 22, stone: 14, cloth: 4 },
+    // Cloth is an era-3 good: a mill that wanted it left the era-2 bread
+    // chain half unlocked, a bakery with no flour.
+    cost: { planks: 26, stone: 20 },
     goldCost: 60,
     buildWork: 120,
     workers: 2,
@@ -977,7 +1007,11 @@ export const BUILDINGS: Record<BuildingId, BuildingDef> = {
     profession: 'baker',
     placement: { kind: 'land' },
     requires: 'r_milling',
-    recipe: { inputs: { flour: 2, charcoal: 1 }, outputs: { bread: 5 }, work: 11 },
+    recipe: { inputs: { flour: 2, charcoal: 1 }, outputs: { bread: 5 }, work: 11, label: 'Charbon de bois' },
+    recipes: [
+      { inputs: { flour: 2, charcoal: 1 }, outputs: { bread: 5 }, work: 11, label: 'Charbon de bois' },
+      { inputs: { flour: 2, coal: 1 }, outputs: { bread: 5 }, work: 11, label: 'Charbon' },
+    ],
     storage: { capacity: 70, accepts: ['flour', 'charcoal', 'coal', 'bread'] },
     tier: 1,
     fireRisk: 2.2,
@@ -1039,7 +1073,7 @@ export const BUILDINGS: Record<BuildingId, BuildingDef> = {
     storage: { capacity: 50, accepts: ['cloth', 'feathers', 'clothes'] },
     tier: 1,
     fireRisk: 1.2,
-    desc: "Des vêtements chauds font des villageois heureux, surtout en hiver.",
+    desc: "Des vêtements chauds font des villageois heureux.",
   }),
   tannery: b({
     id: 'tannery',
@@ -1075,7 +1109,7 @@ export const BUILDINGS: Record<BuildingId, BuildingDef> = {
     storage: { capacity: 50, accepts: ['leather', 'boots'] },
     tier: 1,
     fireRisk: 1.1,
-    desc: "Des bottes solides : villageois plus rapides et plus heureux.",
+    desc: "Des bottes solides : un confort que les foyers paient en bonne humeur.",
   }),
   carpenter: b({
     id: 'carpenter',
@@ -1144,7 +1178,11 @@ export const BUILDINGS: Record<BuildingId, BuildingDef> = {
     profession: 'chandler',
     placement: { kind: 'land' },
     requires: 'r_chandlery',
-    recipe: { inputs: { cloth: 1, charcoal: 1 }, outputs: { candles: 4 }, work: 12 },
+    recipe: { inputs: { cloth: 1, charcoal: 1 }, outputs: { candles: 4 }, work: 12, label: 'Charbon de bois' },
+    recipes: [
+      { inputs: { cloth: 1, charcoal: 1 }, outputs: { candles: 4 }, work: 12, label: 'Charbon de bois' },
+      { inputs: { cloth: 1, coal: 1 }, outputs: { candles: 4 }, work: 12, label: 'Charbon' },
+    ],
     storage: { capacity: 50, accepts: ['cloth', 'charcoal', 'coal', 'candles'] },
     tier: 1,
     fireRisk: 1.9,
@@ -1157,7 +1195,8 @@ export const BUILDINGS: Record<BuildingId, BuildingDef> = {
     name: 'Marché',
     category: 'service',
     size: [4, 4],
-    cost: { planks: 16, cloth: 4 },
+    // Era 1: no cloth yet, so planks and stone for the same bill.
+    cost: { planks: 20, stone: 10 },
     goldCost: 40,
     buildWork: 85,
     workers: 3,
@@ -1220,9 +1259,10 @@ export const BUILDINGS: Record<BuildingId, BuildingDef> = {
     requires: 'r_faith',
     service: { kind: 'faith', radius: 26, strength: 1 },
     storage: { capacity: 40, accepts: ['candles'] },
+    burns: { good: 'candles', perWorkerPerDay: 16, boost: 1.3 },
     tier: 1,
     fireRisk: 0.6,
-    desc: "Un clocher rassure. Les chandelles allumées renforcent son effet.",
+    desc: "Un clocher rassure. Tant qu'elle a des chandelles à brûler, son effet est renforcé d'un tiers.",
   }),
   tavern: b({
     id: 'tavern',
@@ -1255,9 +1295,10 @@ export const BUILDINGS: Record<BuildingId, BuildingDef> = {
     placement: { kind: 'land' },
     service: { kind: 'research', radius: 0, strength: 3 },
     storage: { capacity: 40, accepts: ['candles'] },
+    burns: { good: 'candles', perWorkerPerDay: 12, boost: 1.35 },
     tier: 1,
     fireRisk: 1.0,
-    desc: "Sans elle, aucune étude n'est possible. Chaque érudit affecté accélère la recherche ; les chandelles permettent de travailler la nuit.",
+    desc: "Sans elle, aucune étude n'est possible. Chaque érudit affecté accélère la recherche ; les chandelles, que chaque érudit brûle en étudiant, l'accélèrent d'un tiers.",
   }),
   well: b({
     id: 'well',

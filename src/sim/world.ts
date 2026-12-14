@@ -8,6 +8,7 @@ import { PathFinder } from './pathfinding';
 import { SpatialGrid } from './spatial';
 import { computeModifiers, type Modifiers } from './modifiers';
 import { demolishWork, repairGoldCost } from './build';
+import { supplyBoost } from './consumables';
 import { emptyMeter } from './output';
 import {
   gatherRadius,
@@ -16,8 +17,10 @@ import {
   maxLevelOf,
   serviceRadius,
   storageCapacity,
+  upgradeBill,
   upgradeTargetOf,
   workerSlots,
+  type UpgradeTarget,
 } from './levels';
 import { createPartnerRuntime, type PartnerRuntime } from './economy';
 import { randomVillageName } from '../data/names';
@@ -348,11 +351,21 @@ export class World {
     return rotation % 2 === 1 ? [h, w] : [w, h];
   }
 
-  canPlace(defId: BuildingId, x: number, y: number, rotation = 0): PlacementCheck {
+  /**
+   * `ignoreResearch` is for the valley's own scenery: the ruins it opens with
+   * are cottages as often as shacks, whatever the player has studied.
+   */
+  canPlace(
+    defId: BuildingId,
+    x: number,
+    y: number,
+    rotation = 0,
+    ignoreResearch = false,
+  ): PlacementCheck {
     const def = BUILDINGS[defId];
     const [w, h] = this.footprint(defId, rotation);
 
-    if (def.requires && !this.research.completed.has(def.requires)) {
+    if (!ignoreResearch && def.requires && !this.research.completed.has(def.requires)) {
       return { ok: false, reason: 'Recherche manquante' };
     }
     if (def.placement.kind === 'paint') {
@@ -368,10 +381,8 @@ export class World {
     if (def.placement.kind === 'shore' && !this.map.touchesWater(x, y, w, h)) {
       return { ok: false, reason: "Doit toucher l'eau" };
     }
-    if (def.placement.kind === 'deposit') {
-      if (!this.footprintHasNode(x, y, w, h, def.placement.node)) {
-        return { ok: false, reason: 'Doit couvrir un gisement' };
-      }
+    if (def.placement.kind === 'deposit' && !this.footprintHasDeposit(defId, x, y, w, h)) {
+      return { ok: false, reason: 'Doit couvrir un gisement' };
     }
     if (def.placement.kind === 'within' && !this.hostFor(defId, x, y, w, h)) {
       const names = def.placement.hosts.map((id) => BUILDINGS[id].name).join(' ou ');
@@ -445,7 +456,7 @@ export class World {
   /** Brings every linked building up to `level`, free of charge. */
   raiseLinked(b: Building, level: number): void {
     for (const other of this.linkedBuildings(b)) {
-      const capped = Math.min(maxLevelOf(other.def, this.modifiers.buildingLevel), level);
+      const capped = Math.min(this.levelCeiling(other), level);
       if (other.level >= capped) continue;
       other.level = capped;
       this.notify(
@@ -456,6 +467,14 @@ export class World {
         other.cy,
       );
     }
+  }
+
+  /** Does this footprint cover a node the building's deposit rule accepts? */
+  footprintHasDeposit(defId: BuildingId, x: number, y: number, w: number, h: number): boolean {
+    const rule = BUILDINGS[defId].placement;
+    if (rule.kind !== 'deposit') return true;
+    const kinds = Array.isArray(rule.node) ? rule.node : [rule.node];
+    return kinds.some((k) => this.footprintHasNode(x, y, w, h, k));
   }
 
   footprintHasNode(x: number, y: number, w: number, h: number, kind: NodeKind): boolean {
@@ -480,13 +499,31 @@ export class World {
     return n === 0 ? 0 : sum / n / 255;
   }
 
-  /** Costs are consumed up-front for gold, and hauled in for materials. */
-  place(defId: BuildingId, x: number, y: number, rotation = 0, instant = false): Building | null {
-    const check = this.canPlace(defId, x, y, rotation);
+  /**
+   * Costs are consumed up-front for gold, and hauled in for materials.
+   *
+   * `prepaid` is for a building replacing another whose bill has already been
+   * settled — an improvement takes its coin when it starts, and taking it a
+   * second time when the builders finish charged every family upgrade twice,
+   * or lost it altogether when the treasury had been spent in the meantime.
+   * `scenery` is the valley laying down its own ruins: free, and blind to
+   * the research tree.
+   */
+  place(
+    defId: BuildingId,
+    x: number,
+    y: number,
+    rotation = 0,
+    instant = false,
+    opts: { prepaid?: boolean; scenery?: boolean } = {},
+  ): Building | null {
+    const check = this.canPlace(defId, x, y, rotation, opts.scenery === true);
     if (!check.ok) return null;
     const def = BUILDINGS[defId];
-    if (this.treasury < def.goldCost) return null;
-    this.spend(def.goldCost, 'build');
+    if (!opts.prepaid && !opts.scenery) {
+      if (this.treasury < def.goldCost) return null;
+      this.spend(def.goldCost, 'build');
+    }
 
     const [w, h] = this.footprint(defId, rotation);
 
@@ -668,14 +705,50 @@ export class World {
     this.removeBuilding(id, true);
   }
 
+  /**
+   * True when this building climbs by in-place levels although it has a next
+   * tier: the next tier cannot stand where it is, and nothing the player does
+   * there will change that — a sawmill nowhere near the river, a mine whose
+   * wider shaft would leave the ground the map allows. Such a building used to
+   * be stuck at level I for the whole game. Once it has taken a level, it
+   * stays on that path: swapping a level III for a tier-2 at level I would be
+   * a downgrade dressed as an improvement.
+   *
+   * Only lasting reasons count. A neighbour in the way is something the player
+   * can move; the slope, the river and the veins are not.
+   */
+  climbsInPlace(b: Building): boolean {
+    const next = BUILDINGS[b.def].upgradesTo;
+    if (!next) return false;
+    if (b.level > 1) return true;
+    const [nw, nh] = this.footprint(next, b.rotation);
+    const [nx, ny] = this.replacementOrigin(b, next);
+    const rule = BUILDINGS[next].placement;
+    const slope = BUILDINGS[next].category === 'farming' ? 1.6 : 1.15;
+    if (!this.map.canPlace(nx, ny, nw, nh, slope, true)) return true;
+    if (rule.kind === 'shore' && !this.map.touchesWater(nx, ny, nw, nh)) return true;
+    if (rule.kind === 'deposit' && !this.footprintHasDeposit(next, nx, ny, nw, nh)) return true;
+    return false;
+  }
+
+  /** What the improve button would do for this building, or null. */
+  upgradeTarget(b: Building): UpgradeTarget | null {
+    return upgradeTargetOf(b, this.modifiers.buildingLevel, this.climbsInPlace(b));
+  }
+
+  /** Highest level this building may reach, where it stands. */
+  levelCeiling(b: Building): number {
+    return maxLevelOf(b.def, this.modifiers.buildingLevel, this.climbsInPlace(b));
+  }
+
   /** Can the player start improving this building right now? */
   canUpgrade(b: Building): PlacementCheck {
-    const target = upgradeTargetOf(b, this.modifiers.buildingLevel);
+    const target = this.upgradeTarget(b);
     if (!target) {
       // Being stopped by the tree and being finished are different answers,
       // and the player deserves to be told which one they are looking at.
-      const ceiling = maxLevelOf(b.def, this.modifiers.buildingLevel);
-      if (b.level >= ceiling && ceiling < MAX_IN_PLACE_LEVEL && !BUILDINGS[b.def].upgradesTo) {
+      const inPlace = !BUILDINGS[b.def].upgradesTo || this.climbsInPlace(b);
+      if (b.level >= this.levelCeiling(b) && b.level < MAX_IN_PLACE_LEVEL && inPlace) {
         return { ok: false, reason: 'Étude manquante' };
       }
       return { ok: false, reason: 'Niveau maximal atteint' };
@@ -687,12 +760,7 @@ export class World {
       if (next.requires && !this.research.completed.has(next.requires)) {
         return { ok: false, reason: 'Recherche manquante' };
       }
-      const [nw, nh] = this.footprint(target.toDef, b.rotation);
-      const nx = b.x - Math.floor((nw - b.w) / 2);
-      const ny = b.y - Math.floor((nh - b.h) / 2);
-      this.map.setOccupancy(b.x, b.y, b.w, b.h, -1);
-      const check = this.canPlace(target.toDef, nx, ny, b.rotation);
-      this.map.setOccupancy(b.x, b.y, b.w, b.h, b.id);
+      const check = this.canReplace(b, target.toDef);
       if (!check.ok) return { ok: false, reason: `Pas assez de place (${check.reason.toLowerCase()})` };
     }
     if (this.treasury < target.goldCost) return { ok: false, reason: "Pas assez d'or" };
@@ -704,16 +772,32 @@ export class World {
     return { ok: true, reason: '' };
   }
 
+  /** Where the next tier would stand: centred on the building it replaces. */
+  private replacementOrigin(b: Building, toDef: BuildingId): [number, number] {
+    const [nw, nh] = this.footprint(toDef, b.rotation);
+    return [b.x - Math.floor((nw - b.w) / 2), b.y - Math.floor((nh - b.h) / 2)];
+  }
+
+  /** Could `toDef` replace this building, the building itself set aside? */
+  private canReplace(b: Building, toDef: BuildingId): PlacementCheck {
+    const [nx, ny] = this.replacementOrigin(b, toDef);
+    this.map.setOccupancy(b.x, b.y, b.w, b.h, -1);
+    const check = this.canPlace(toDef, nx, ny, b.rotation);
+    this.map.setOccupancy(b.x, b.y, b.w, b.h, b.id);
+    return check;
+  }
+
   /**
    * Starts an improvement. Materials and coin are taken up front, then the
    * builders put in the work: an upgrade is something you watch happen, not a
-   * button that swaps one model for another.
+   * button that swaps one model for another. That is the only time it is paid
+   * for.
    */
   startUpgrade(id: number): boolean {
     const b = this.buildings.get(id);
     if (!b) return false;
     if (!this.canUpgrade(b).ok) return false;
-    const target = upgradeTargetOf(b, this.modifiers.buildingLevel)!;
+    const target = this.upgradeTarget(b)!;
     this.spend(target.goldCost, 'upgrade');
     for (const [g, amount] of Object.entries(target.cost)) {
       this.takeFromStock(g as GoodId, amount as number);
@@ -722,10 +806,26 @@ export class World {
     return true;
   }
 
+  /** Hands back everything an improvement took when it started. */
+  private refundUpgrade(b: Building, toDef: BuildingId | null, toLevel: number): void {
+    const bill = upgradeBill(b.def, toDef, toLevel);
+    this.earn(bill.goldCost, 'gift');
+    for (const [g, amount] of Object.entries(bill.cost)) {
+      this.addToStock(g as GoodId, amount as number, b.cx, b.cy);
+    }
+  }
+
+  /**
+   * Calls the builders off. Nothing was built with what the improvement took,
+   * so all of it goes back: cancelling used to keep the coin and the
+   * materials, which made the button a trap.
+   */
   cancelUpgrade(id: number): void {
     const b = this.buildings.get(id);
     if (!b || !b.upgrade) return;
+    const { toDef, toLevel } = b.upgrade;
     b.upgrade = null;
+    this.refundUpgrade(b, toDef, toLevel);
   }
 
   /** Called by the construction system once the builders finish. */
@@ -745,30 +845,50 @@ export class World {
       return;
     }
 
+    // Something may have gone up in the way while the builders worked. Check
+    // before pulling anything down: the building stays as it was, with its
+    // staff and its stock, and the player gets back what they paid.
+    if (!this.canReplace(b, toDef).ok) {
+      this.refundUpgrade(b, toDef, toLevel);
+      this.notify(
+        `${BUILDINGS[toDef].name} : la place manque, travaux remboursés`,
+        'build',
+        'bad',
+        b.cx,
+        b.cy,
+      );
+      return;
+    }
+
     // Swapping definition: carry over the staff, the residents and the stock.
     const next = BUILDINGS[toDef];
-    const [nw, nh] = this.footprint(toDef, b.rotation);
-    const nx = b.x - Math.floor((nw - b.w) / 2);
-    const ny = b.y - Math.floor((nh - b.h) / 2);
+    const [nx, ny] = this.replacementOrigin(b, toDef);
     const workers = [...b.workers];
     const residents = [...b.residents];
     const inv = { ...b.inv };
     const rotation = b.rotation;
 
     this.removeBuilding(b.id, false);
-    const created = this.place(toDef, nx, ny, rotation, true);
+    // Already paid for when the work started.
+    let created = this.place(toDef, nx, ny, rotation, true, { prepaid: true });
     if (!created) {
-      const restored = this.place(b.def, b.x, b.y, rotation, true);
-      if (restored) restored.inv = inv;
-      return;
+      // Should not happen after the check above; if it does, nothing is lost.
+      created = this.place(b.def, b.x, b.y, rotation, true, { prepaid: true });
+      if (!created) return;
+      created.level = b.level;
+      this.refundUpgrade(b, toDef, toLevel);
+      this.notify(`${next.name} : travaux impossibles, remboursés`, 'build', 'bad', b.cx, b.cy);
+    } else {
+      this.notify(`${next.name} : travaux terminés`, 'build', 'good', created.cx, created.cy);
     }
     created.inv = inv;
+    const profession = BUILDINGS[created.def].profession;
     for (const vid of workers) {
       const v = this.villagerById.get(vid);
       if (!v || created.workers.length >= workerSlots(created)) break;
       created.workers.push(vid);
       v.workId = created.id;
-      v.profession = next.profession;
+      v.profession = profession;
       v.task = { kind: 'none' };
     }
     for (const vid of residents) {
@@ -777,9 +897,8 @@ export class World {
       created.residents.push(vid);
       v.homeId = created.id;
     }
-    this.notify(`${next.name} : travaux terminés`, 'build', 'good', created.cx, created.cy);
     // Moving up a tier is an improvement too, so the pair keeps pace.
-    this.raiseLinked(created, Math.max(created.level, b.level) + 1);
+    if (created.def === toDef) this.raiseLinked(created, Math.max(created.level, b.level) + 1);
   }
 
   // ── Manual staffing ──────────────────────────────────────────────────────
@@ -1151,7 +1270,8 @@ export class World {
       if (!s || s.radius <= 0) continue;
       const slots = workerSlots(b);
       const staffed = slots > 0 ? clamp01(b.workers.length / slots) : 1;
-      const strength = s.strength * (0.35 + staffed * 0.65);
+      // A chapel with candles to burn reaches further into people's evenings.
+      const strength = s.strength * (0.35 + staffed * 0.65) * supplyBoost(b);
       if (strength <= 0) continue;
 
       const radius = serviceRadius(b);

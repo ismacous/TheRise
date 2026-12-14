@@ -107,7 +107,8 @@ export type ResearchId =
   | 'r_chandlery'
   | 'r_crop_rotation'
   | 'r_heavy_quarrying'
-  | 'r_flax';
+  | 'r_flax'
+  | 'r_far_trade';
 
 const r = (d: ResearchDef): ResearchDef => d;
 
@@ -261,7 +262,7 @@ export const RESEARCH: Record<ResearchId, ResearchDef> = {
     duration: 160,
     unlocks: ['granary', 'smokehouse'],
     effects: [{ kind: 'food_upkeep', mul: 0.9 }],
-    desc: "Greniers ventilés et fumoirs. C'est ce qui vous fera passer l'hiver.",
+    desc: "Greniers et fumoirs, et des rations mieux tenues : le village mange un dixième de moins pour vivre aussi bien.",
   }),
   r_carpentry: r({
     id: 'r_carpentry',
@@ -326,7 +327,7 @@ export const RESEARCH: Record<ResearchId, ResearchDef> = {
     duration: 175,
     unlocks: ['builders_yard'],
     effects: [{ kind: 'building_level', value: 2 }],
-    desc: "Une loge, des équerres, et des gens dont le métier est de bâtir. Ouvre le niveau II de tous les bâtiments, et la loge des charpentiers qui les montera sans vider vos ateliers.",
+    desc: "Une loge, des équerres, et des gens dont le métier est de bâtir. Ouvre le niveau II des bâtiments qui n'ont pas de version supérieure — et de ceux qui ne peuvent pas la bâtir là où ils sont —, et la loge des charpentiers qui les montera sans vider vos ateliers.",
   }),
 
   // ══ Era 3 ═══════════════════════════════════════════════════════════════
@@ -640,7 +641,7 @@ export const RESEARCH: Record<ResearchId, ResearchDef> = {
     duration: 490,
     unlocks: ['water_sawmill'],
     effects: [],
-    desc: 'La roue à aubes ne dort jamais : deux fois plus de planches par rondin.',
+    desc: 'La roue à aubes fait le gros du travail : deux planches par rondin au lieu d’une et demie. Elle se bâtit au bord de l’eau.',
   }),
   r_grand_market: r({
     id: 'r_grand_market',
@@ -701,6 +702,20 @@ export const RESEARCH: Record<ResearchId, ResearchDef> = {
     unlocks: [],
     effects: [{ kind: 'trade_tier', value: 3 }],
     desc: 'Les grandes cités vous reconnaissent : marchandises rares et contrats lucratifs.',
+  }),
+  r_far_trade: r({
+    id: 'r_far_trade',
+    name: 'Routes lointaines',
+    branch: 'city',
+    tier: 5,
+    icon: 'map',
+    cost: 5500,
+    duration: 520,
+    unlocks: [],
+    // Tiers open in order (see `computeModifiers`): this one waits for the
+    // guild charter even if it is studied first.
+    effects: [{ kind: 'trade_tier', value: 4 }],
+    desc: "Des caravanes qui partent pour des saisons entières : l'oasis de Kharel au sud, les comptoirs de Thulmark au nord. Il faut d'abord la charte de guilde.",
   }),
   r_chandlery: r({
     id: 'r_chandlery',

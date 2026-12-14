@@ -20,9 +20,8 @@ import {
 } from './villagers';
 import { hasAllMaterials as siteHasAllMaterials, siteWork } from './build';
 import { siteErrand, siteStocked, workshopErrand } from './supply';
-import { outputMultiplier } from './levels';
 import { recordOutput } from './output';
-import { activeRecipe } from './recipes';
+import { activeRecipe, batchOutputs } from './recipes';
 import type { Building, HaulJob, Villager, VillagerTask } from './types';
 import type { World } from './world';
 
@@ -509,12 +508,10 @@ function doProduce(world: World, v: Villager, dt: number): void {
       b.inv[good as GoodId] = Math.max(0, (b.inv[good as GoodId] ?? 0) - (need as number));
       if (!b.inv[good as GoodId]) delete b.inv[good as GoodId];
     }
-    const yieldMul = world.modifiers.craftYield * outputMultiplier(b);
-    for (const [good, amount] of Object.entries(recipe.outputs)) {
-      const qty = Math.max(1, Math.round((amount as number) * yieldMul));
-      recordOutput(b, good as GoodId, qty);
-      const leftover = depositIntoBuilding(world, b, good as GoodId, qty);
-      if (leftover > 0) world.addToStock(good as GoodId, leftover, b.cx, b.cy);
+    for (const [good, qty] of batchOutputs(world.modifiers, b, recipe)) {
+      recordOutput(b, good, qty);
+      const leftover = depositIntoBuilding(world, b, good, qty);
+      if (leftover > 0) world.addToStock(good, leftover, b.cx, b.cy);
     }
   }
 }

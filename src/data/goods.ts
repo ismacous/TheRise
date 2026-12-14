@@ -111,7 +111,7 @@ export const GOODS: Record<GoodId, GoodDef> = {
     carry: 4,
     description: "Pépites brutes arrachées au filon.",
   }),
-  wheat: def('wheat', 'Blé', 'Blé', 'raw', '#d8b martian', 3, {
+  wheat: def('wheat', 'Blé', 'Blé', 'raw', '#d8b94a', 3, {
     carry: 8,
     description: "Récolté aux champs à l'automne, moulu en farine.",
   }),
@@ -131,7 +131,7 @@ export const GOODS: Record<GoodId, GoodDef> = {
   fish: def('fish', 'Poisson', 'Poisson', 'food', '#4f8fa8', 4, {
     nutrition: 1.4,
     carry: 6,
-    description: "Pêché en rivière ou en lac. Se conserve mal, se fume bien.",
+    description: "Pêché en rivière ou en lac. Le fumoir en tire deux fois plus de nourriture.",
   }),
   wool: def('wool', 'Laine', 'Laine', 'raw', '#e2ddd3', 5, {
     carry: 6,
@@ -177,7 +177,7 @@ export const GOODS: Record<GoodId, GoodDef> = {
   }),
   tools: def('tools', 'Outils', 'Outils', 'refined', '#8d949b', 20, {
     carry: 4,
-    description: "Haches, pioches et faux. Accélèrent tous les métiers de récolte.",
+    description: "Haches, pioches et coins d'acier. Les grands chantiers miniers en réclament, les marchands les paient bien.",
   }),
   furniture: def('furniture', 'Mobilier', 'Mobilier', 'comfort', '#b07b46', 22, {
     carry: 3,
@@ -215,7 +215,7 @@ export const GOODS: Record<GoodId, GoodDef> = {
   smoked_fish: def('smoked_fish', 'Poisson fumé', 'Poiss. fumé', 'food', '#7a6a4f', 9, {
     nutrition: 2.8,
     carry: 6,
-    description: "Se conserve tout l'hiver.",
+    description: "Deux fois plus nourrissant que le poisson frais.",
   }),
   ale: def('ale', 'Bière', 'Bière', 'comfort', '#c08830', 11, {
     nutrition: 0.6,
@@ -231,17 +231,14 @@ export const GOODS: Record<GoodId, GoodDef> = {
   boots: def('boots', 'Bottes', 'Bottes', 'comfort', '#6b4a2f', 24, {
     carry: 4,
     comfort: 1.2,
-    description: "Des pieds au sec : déplacements plus rapides, moral en hausse.",
+    description: "Des pieds au sec : un confort qui remonte le moral.",
   }),
   candles: def('candles', 'Chandelles', 'Chandelles', 'comfort', '#f2e3a8', 14, {
     carry: 8,
     comfort: 1.0,
-    description: "Les longues soirées d'hiver deviennent supportables.",
+    description: "Un confort pour les foyers, et de la lumière pour les érudits et la chapelle, qui les brûlent.",
   }),
 };
-
-// Fix a typo-prone literal above in one place rather than in the table.
-GOODS.wheat.color = '#d8b94a';
 
 export const ALL_GOOD_IDS = Object.keys(GOODS) as GoodId[];
 
