@@ -11,8 +11,8 @@ import { decide } from '../../docs/audit/repro/play/bot';
  *   THERISE_SLOW=1 npx vitest run tests/slow
  *
  * Avant le lot 2, les deux graines finissaient à 0 habitant (famine
- * irrécupérable, JEU-C3). Le forestier est écarté tant que le lot 3 n'a pas
- * réglé le coût du pathfinding qu'il provoque (JEU-C2).
+ * irrécupérable, JEU-C3). Le forestier joue aussi : depuis le lot 3, il ne
+ * mure plus le village (JEU-C2).
  */
 const SLOW = !!process.env.THERISE_SLOW;
 const YEARS = 3;
@@ -21,7 +21,6 @@ const DAYS = YEARS * 12;
 describe.skipIf(!SLOW)('three years of a reasonable player', () => {
   for (const seed of ['the-rise', 'vallee-1']) {
     it(`keeps ${seed} alive for ${YEARS} years`, () => {
-      process.env.NO_FORESTER = '1';
       const sim = createNewGame({ seed });
       const w = sim.world;
       const steps = Math.round((DAYS * DAY_SECONDS) / 0.1);

@@ -10,6 +10,11 @@ Les détails sont dans `docs/audit/detail/` et les scripts de reproduction
 dans `docs/audit/repro/`. Suivez les lots dans l'ordre et transformez chaque
 script de reproduction en test avant de corriger.
 
+**État d'avancement :** lots 1 (sauvegardes), 2 (famine, plancher,
+affectation automatique), 3 (pathfinding) et 5 (progression) faits.
+Restent les lots 0 (installation locale, sur le PC), 4 (logistique),
+6 (interface au doigt), 7 (rendu), 8 (Android publiable) et 9 (dette).
+
 ## Règles d'architecture
 
 1. **`src/sim/` ne dépend jamais de `src/render/` ni de `three`.** La
@@ -57,8 +62,8 @@ photographie le résultat : c'est le moyen le plus rapide de vérifier qu'un
 bâtiment reste reconnaissable et que son niveau se lit au premier coup d'œil.
 
 `scripts/stress.mjs` affiche le coût d'un tick de simulation. **Surveillez-le :
-il est déjà passé de 14,6 ms à 1,1 ms pour une cité de 410 habitants, et il
-est facile de le faire remonter.** Les pièges connus :
+une cité de 400 habitants réellement affectés, avec forestiers et pêcheurs,
+tourne vers 0,8-0,9 ms en moyenne, et il est facile de le faire remonter.** Les pièges connus :
 
 - parcourir tous les bâtiments pour chaque villageois à chaque tick ;
 - recalculer un score coûteux (bonheur, couverture des services) sans étaler
@@ -67,8 +72,9 @@ est facile de le faire remonter.** Les pièges connus :
 
 En page, `window.theRise` expose `game`, `BUILDINGS`, `RESEARCH`, `GOODS`,
 `createVillager` et `workerSlots` : de quoi piloter une partie depuis la
-console ou un script. L'affectation étant manuelle, un script qui pose des
-bâtiments doit aussi appeler `world.assignWorker(b.id)`, sinon rien ne tourne.
+console ou un script. L'affectation est automatique (`sim/staffing.ts`, toutes
+les 3 s et juste après un chantier) ; `world.assignWorker(b.id)` reste
+disponible pour un script pressé, et une affectation faite ainsi est épinglée.
 
 ## APK
 
@@ -92,3 +98,11 @@ distant, donc la compilation Android ne se vérifie que via CI.
   l'origine de chaque bâtiment par son centre : coordonnées fractionnaires,
   fertilité à `NaN`, et plus aucun pâturage ne produisait. Un test vérifie
   désormais que les empreintes restent sur des cases entières.
+- Ne montez jamais `SAVE_VERSION` sans écrire la migration correspondante
+  dans `MIGRATIONS` (`sim/save.ts`), et ne régénérez jamais
+  `tests/fixtures/save-v8.json` : c'est la preuve qu'une vieille partie se
+  charge encore. Si le test d'empreinte de la génération échoue, la vallée
+  ne se régénère plus à l'identique depuis sa graine : il faut une migration,
+  pas une mise à jour de l'empreinte.
+- Vitest ne regarde que `tests/` (`vite.config.ts`) : les copies de travail
+  des agents dans `.claude/worktrees/` contiennent tout le dépôt.
